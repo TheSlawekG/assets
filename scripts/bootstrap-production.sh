@@ -2,23 +2,23 @@
 set -euo pipefail
 umask 077
 
-usage() {
-  echo 'Usage: sudo scripts/bootstrap-production.sh --certificate-dir=/absolute/path/to/certificate-directory' >&2
-  exit 2
-}
-
 [[ $EUID -eq 0 ]] || { echo 'Run with sudo.' >&2; exit 1; }
-[[ $# -eq 1 && "$1" == --certificate-dir=* ]] || usage
-certificate_dir=${1#--certificate-dir=}
+[[ $# -eq 0 ]] || { echo 'This bootstrap takes no arguments.' >&2; exit 2; }
 repo=/var/www/assets
 deploy_user=slawek
 database=assets
 database_user=assets_app
-certificate="$certificate_dir/fullchain.pem"
-private_key="$certificate_dir/privkey.pem"
+certificate=/etc/ssl/internal/wildcard.gcuk.net.crt
+private_key=/etc/ssl/internal/wildcard.gcuk.net.key
+chain=/etc/ssl/internal/ca-chain.crt
+vhost=/etc/apache2/sites-available/assets.gcuk.net.conf
 
-[[ "$certificate_dir" == /* && -d "$repo/.git" ]] || { echo 'Invalid certificate directory or Assets checkout.' >&2; exit 1; }
-[[ -f "$certificate" && -f "$private_key" && ! -L "$certificate" && ! -L "$private_key" ]] || { echo 'Expected fullchain.pem and privkey.pem in certificate directory.' >&2; exit 1; }
+[[ -d "$repo/.git" ]] || { echo 'Assets checkout is unavailable.' >&2; exit 1; }
+[[ -f "$certificate" && -f "$private_key" && -f "$chain" && ! -L "$certificate" && ! -L "$private_key" ]] || { echo 'Existing Assets TLS files are unavailable.' >&2; exit 1; }
+[[ -f "$vhost" ]] || { echo 'Existing Assets Apache vhost is unavailable.' >&2; exit 1; }
+grep -Fqx "    SSLCertificateFile $certificate" "$vhost"
+grep -Fqx "    SSLCertificateKeyFile $private_key" "$vhost"
+grep -Fqx "    SSLCertificateChainFile $chain" "$vhost"
 openssl x509 -in "$certificate" -noout >/dev/null
 openssl pkey -in "$private_key" -noout >/dev/null
 
@@ -73,24 +73,6 @@ install -d -o "$deploy_user" -g "$deploy_user" -m 0750 /var/lib/assets-deploy
 git -C "$repo" rev-parse HEAD >/var/lib/assets-deploy/deployed-commit
 chown "$deploy_user:$deploy_user" /var/lib/assets-deploy/deployed-commit; chmod 0640 /var/lib/assets-deploy/deployed-commit
 
-cat >/etc/apache2/sites-available/assets.conf <<ENV
-<VirtualHost *:443>
-    ServerName assets.gcuk.net
-    DocumentRoot $repo/public
-    <Directory $repo/public>
-        Options -Indexes
-        AllowOverride None
-        Require all granted
-    </Directory>
-    ErrorLog \${APACHE_LOG_DIR}/assets_error.log
-    CustomLog \${APACHE_LOG_DIR}/assets_access.log combined
-    SSLEngine on
-    SSLCertificateFile $certificate
-    SSLCertificateKeyFile $private_key
-</VirtualHost>
-ENV
-a2enmod ssl
-a2ensite assets.conf
 apache2ctl configtest
 systemctl reload apache2
 

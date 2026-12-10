@@ -13,4 +13,4 @@ The internal asset and compliance register replaces the Live Asset List workbook
 
 Production uses Keycloak/OIDC and MasterData project access; see [MasterData integration](docs/MASTERDATA_INTEGRATION.md).
 
-On `uk-webapps`, an administrator should first run `sudo scripts/inspect-tls-certificates.sh`. Once the confirmed certificate directory is known, run `sudo scripts/bootstrap-production.sh --certificate-dir=/confirmed/path`. The bootstrap creates the database credentials in protected server configuration and does not print them.
+On `uk-webapps`, an administrator should first run `sudo scripts/inspect-tls-certificates.sh`, then `sudo scripts/bootstrap-production.sh`. The bootstrap validates the established `assets.gcuk.net` internal wildcard TLS vhost, creates database credentials in protected server configuration, and does not print them.
