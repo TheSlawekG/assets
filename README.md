@@ -9,7 +9,7 @@ The internal asset and compliance register replaces the Live Asset List workbook
 3. Run `npm install`, `npm run check`, and `npm run build`.
 4. Serve `public/` as the web root. Development mode supplies a Compliance Manager identity only when `APP_ENV=development`.
 5. Review the workbook without writing data: `php scripts/import-workbook.php --source='docs/GC_UK_Assets_List.xlsx'`.
-6. Run the reviewed import with `--apply` only against an empty or approved target database.
+6. Run the reviewed import with `--apply` only against an empty target database. The importer archives the exact workbook outside the web root, records a SHA-256 batch manifest, preserves every source row from the five operational sheets, and records any ambiguous asset matching as an exception rather than discarding work.
 
 Production uses Keycloak/OIDC and MasterData project access; see [MasterData integration](docs/MASTERDATA_INTEGRATION.md).
 

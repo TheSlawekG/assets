@@ -14,6 +14,15 @@ try {
         $row += $pdo->query("SELECT SUM(next_due_on<CURDATE() AND status_override='normal') overdue,SUM(next_due_on BETWEEN CURDATE() AND DATE_ADD(CURDATE(),INTERVAL 30 DAY) AND status_override='normal') due_30,SUM(next_due_on IS NULL) no_date FROM inspection_requirements")->fetch();
         $row += $pdo->query("SELECT SUM(status='open') open_findings,SUM(status='open' AND target_completion_on<CURDATE()) overdue_actions FROM findings")->fetch(); assets_json($row);
     }
+    if ($method === 'GET' && $path === 'import-status') {
+        assets_require_role('viewer','asset_editor','compliance_manager');
+        $batch = $pdo->query('SELECT id,source_filename,source_sha256,importer_version,manifest,applied_at FROM workbook_import_batches ORDER BY applied_at DESC LIMIT 1')->fetch();
+        if (!$batch) assets_json(['imported'=>false]);
+        $exceptions = $pdo->prepare('SELECT COUNT(*) FROM workbook_import_exceptions WHERE batch_id=? AND resolved_at IS NULL'); $exceptions->execute([$batch['id']]);
+        $batch['manifest'] = json_decode((string) $batch['manifest'], true, 512, JSON_THROW_ON_ERROR);
+        $batch['unresolved_exceptions'] = (int) $exceptions->fetchColumn(); $batch['imported'] = true;
+        assets_json($batch);
+    }
     if ($method === 'POST' && preg_match('#^requirements/(\d+)/bookings$#',$path,$m)) {
         assets_require_csrf(); $user=assets_require_role('compliance_manager'); $data=assets_input(); $date=assets_string($data,'booked_for',10,true); $type=assets_string($data,'service_type',128,true); $status=assets_string($data,'booking_status',64,true);
         $stmt=$pdo->prepare('INSERT INTO inspection_bookings (inspection_requirement_id,booked_for,service_type,booking_status,notes) VALUES (?,?,?,?,?)'); $stmt->execute([(int)$m[1],$date,$type,$status,assets_string($data,'notes',10000)]); assets_audit($pdo,$user['id'],'create','inspection_booking',(string)$pdo->lastInsertId()); assets_json(['id'=>(int)$pdo->lastInsertId()],201);
