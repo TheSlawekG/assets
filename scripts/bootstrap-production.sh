@@ -43,7 +43,7 @@ apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y php8.5-zip
 php -m | grep -Fqx zip || { echo 'PHP 8.5 Zip extension is unavailable after installation.' >&2; exit 1; }
 
-database_password=$(openssl rand -hex 32)
+database_password="Assets_$(openssl rand -hex 24)!A9"
 mysql <<SQL
 CREATE DATABASE IF NOT EXISTS \`$database\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE USER IF NOT EXISTS '$database_user'@'localhost' IDENTIFIED BY '$database_password';
