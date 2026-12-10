@@ -24,9 +24,7 @@ openssl pkey -in "$private_key" -noout >/dev/null
 
 cd "$repo"
 git diff --quiet && git diff --cached --quiet || { echo 'Assets checkout has tracked changes.' >&2; exit 1; }
-git fetch --prune origin main
-git merge-base --is-ancestor HEAD origin/main || { echo 'Assets checkout cannot fast-forward.' >&2; exit 1; }
-git merge --ff-only origin/main
+[[ "$(git branch --show-current)" == main ]] || { echo 'Assets checkout must be on main.' >&2; exit 1; }
 
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y php8.5-zip
