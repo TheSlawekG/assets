@@ -52,7 +52,7 @@ final class WorkbookReader
         $book = simplexml_load_string((string) $this->zip->getFromName('xl/workbook.xml'));
         $relations = simplexml_load_string((string) $this->zip->getFromName('xl/_rels/workbook.xml.rels'));
         $targets = []; foreach ($relations->children('http://schemas.openxmlformats.org/package/2006/relationships')->Relationship as $relation) { $attributes = $relation->attributes(); $targets[(string) $attributes['Id']] = (string) $attributes['Target']; }
-        foreach ($book->children($main)->sheets->sheet as $sheet) { $id = (string) $sheet->attributes($rels)['id']; $this->sheets[(string) $sheet['name']] = 'xl/' . $targets[$id]; }
+        foreach ($book->children($main)->sheets->sheet as $sheet) { $id = (string) $sheet->attributes($rels)['id']; $attributes = $sheet->attributes(); $this->sheets[(string) $attributes['name']] = 'xl/' . $targets[$id]; }
     }
     public function rows(string $sheet): iterable
     {
