@@ -48,7 +48,11 @@ final class WorkbookReader
         $main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
         $rels = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
         $shared = simplexml_load_string((string) $this->zip->getFromName('xl/sharedStrings.xml'));
-        if ($shared) foreach ($shared->children($main) as $item) $this->strings[] = (string) $item->t ?: implode('', array_map('strval', iterator_to_array($item->r ?? [])));
+        if ($shared) foreach ($shared->children($main) as $item) {
+            $children = $item->children($main); $text = (string) $children->t;
+            if ($text === '') foreach ($children->r as $run) $text .= (string) $run->children($main)->t;
+            $this->strings[] = $text;
+        }
         $book = simplexml_load_string((string) $this->zip->getFromName('xl/workbook.xml'));
         $relations = simplexml_load_string((string) $this->zip->getFromName('xl/_rels/workbook.xml.rels'));
         $targets = []; foreach ($relations->children('http://schemas.openxmlformats.org/package/2006/relationships')->Relationship as $relation) { $attributes = $relation->attributes(); $targets[(string) $attributes['Id']] = (string) $attributes['Target']; }
@@ -59,16 +63,17 @@ final class WorkbookReader
         if (!isset($this->sheets[$sheet])) throw new RuntimeException("Workbook sheet is missing: $sheet.");
         $main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
         $xml = simplexml_load_string((string) $this->zip->getFromName($this->sheets[$sheet]));
-        foreach ($xml->children($main)->sheetData->row as $row) {
+        $sheetData = $xml->children($main)->sheetData;
+        foreach ($sheetData->children($main)->row as $row) {
             $cells = [];
-            foreach ($row->c as $cell) {
-                $reference = (string) $cell['r']; preg_match('/([A-Z]+)/', $reference, $match); $column = $match[1] ?? '';
-                $value = (string) $cell->v;
-                if ((string) $cell['t'] === 's') $value = $this->strings[(int) $value] ?? '';
-                elseif ((string) $cell['t'] === 'inlineStr') $value = (string) $cell->is->t;
+            foreach ($row->children($main)->c as $cell) {
+                $attributes = $cell->attributes(); $reference = (string) $attributes['r']; preg_match('/([A-Z]+)/', $reference, $match); $column = $match[1] ?? '';
+                $children = $cell->children($main); $value = (string) $children->v;
+                if ((string) $attributes['t'] === 's') $value = $this->strings[(int) $value] ?? '';
+                elseif ((string) $attributes['t'] === 'inlineStr') $value = (string) $children->is->children($main)->t;
                 $cells[$column] = $value;
             }
-            yield [(int) $row['r'], $cells];
+            $rowAttributes = $row->attributes(); yield [(int) $rowAttributes['r'], $cells];
         }
     }
 }
