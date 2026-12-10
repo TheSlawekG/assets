@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=/var/www/assets database=assets name=${1:-} hash=${2:-} commit=${3:-}
+[[ "$name" =~ ^[0-9]{8}_[a-z0-9_]+\.sql$ && "$hash" =~ ^[0-9a-f]{64}$ && "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid migration request.' >&2; exit 2; }
+file="$repo/database/migrations/$name"
+[[ -f "$file" && ! -L "$file" && "$(sha256sum "$file" | awk '{print $1}')" == "$hash" ]] || { echo 'Migration verification failed.' >&2; exit 1; }
+[[ "$(git -C "$repo" rev-parse HEAD)" == "$commit" ]] && git -C "$repo" diff --quiet && git -C "$repo" diff --cached --quiet || { echo 'Checkout verification failed.' >&2; exit 1; }
+install -d -m 0700 /var/backups/assets
+backup=/var/backups/assets/assets-before-${name%.sql}-$(date +%Y%m%d-%H%M%S).sql
+mysqldump --single-transaction --routines --triggers --events "$database" >"$backup"
+mysql "$database" <<'SQL'
+CREATE TABLE IF NOT EXISTS schema_migrations (filename VARCHAR(255) NOT NULL, sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, deployed_commit CHAR(40) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(filename)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+SQL
+existing=$(mysql -N -B "$database" -e "SELECT sha256 FROM schema_migrations WHERE filename='$name'" || true)
+[[ -z "$existing" || "$existing" == "$hash" ]] || { echo 'Migration hash conflict.' >&2; exit 1; }
+if [[ -z "$existing" ]]; then mysql "$database" <"$file"; mysql "$database" -e "INSERT INTO schema_migrations(filename,sha256,deployed_commit) VALUES('$name','$hash','$commit')"; fi
+echo "Assets migration ready; backup: $backup"
