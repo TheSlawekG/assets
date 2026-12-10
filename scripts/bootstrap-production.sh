@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+usage() {
+  echo 'Usage: sudo scripts/bootstrap-production.sh --certificate-dir=/absolute/path/to/certificate-directory' >&2
+  exit 2
+}
+
+[[ $EUID -eq 0 ]] || { echo 'Run with sudo.' >&2; exit 1; }
+[[ $# -eq 1 && "$1" == --certificate-dir=* ]] || usage
+certificate_dir=${1#--certificate-dir=}
+repo=/var/www/assets
+deploy_user=slawek
+database=assets
+database_user=assets_app
+certificate="$certificate_dir/fullchain.pem"
+private_key="$certificate_dir/privkey.pem"
+
+[[ "$certificate_dir" == /* && -d "$repo/.git" ]] || { echo 'Invalid certificate directory or Assets checkout.' >&2; exit 1; }
+[[ -f "$certificate" && -f "$private_key" && ! -L "$certificate" && ! -L "$private_key" ]] || { echo 'Expected fullchain.pem and privkey.pem in certificate directory.' >&2; exit 1; }
+openssl x509 -in "$certificate" -noout >/dev/null
+openssl pkey -in "$private_key" -noout >/dev/null
+
+cd "$repo"
+git diff --quiet && git diff --cached --quiet || { echo 'Assets checkout has tracked changes.' >&2; exit 1; }
+git fetch --prune origin main
+git merge-base --is-ancestor HEAD origin/main || { echo 'Assets checkout cannot fast-forward.' >&2; exit 1; }
+git merge --ff-only origin/main
+
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y php8.5-zip
+php -m | grep -Fqx zip || { echo 'PHP 8.5 Zip extension is unavailable after installation.' >&2; exit 1; }
+
+database_password=$(openssl rand -hex 32)
+mysql <<SQL
+CREATE DATABASE IF NOT EXISTS \`$database\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE USER IF NOT EXISTS '$database_user'@'localhost' IDENTIFIED BY '$database_password';
+ALTER USER '$database_user'@'localhost' IDENTIFIED BY '$database_password';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES ON \`$database\`.* TO '$database_user'@'localhost';
+FLUSH PRIVILEGES;
+SQL
+
+install -d -o www-data -g www-data -m 0750 /var/lib/assets/uploads
+install -o root -g www-data -m 0640 /dev/null "$repo/.env"
+cat >"$repo/.env" <<ENV
+APP_ENV=production
+APP_DEBUG=0
+SESSION_NAME=gcuk_assets
+COOKIE_SECURE=1
+DB_DSN=mysql:host=127.0.0.1;dbname=assets;charset=utf8mb4
+DB_USER=$database_user
+DB_PASSWORD=$database_password
+UPLOAD_DIR=/var/lib/assets/uploads
+MAX_UPLOAD_BYTES=10485760
+MASTERDATA_BASE_URL=https://masterdata.gcuk.net/api/v1
+MASTERDATA_API_KEY=
+MASTERDATA_PROJECT_KEY=assets
+OIDC_ISSUER=https://sso.gcuk.net/realms/gcuk
+OIDC_CLIENT_ID=assets
+OIDC_CLIENT_SECRET=
+OIDC_REDIRECT_URI=https://assets.gcuk.net/auth/callback.php
+ENV
+chown root:www-data "$repo/.env"; chmod 0640 "$repo/.env"
+
+install -o root -g root -m 0755 "$repo/ops/root/assets-migrate" /usr/local/sbin/assets-migrate
+cat >/etc/sudoers.d/assets-deploy <<'SUDOERS'
+slawek ALL=(root) NOPASSWD: /usr/local/sbin/assets-migrate
+SUDOERS
+chmod 0440 /etc/sudoers.d/assets-deploy
+visudo -cf /etc/sudoers.d/assets-deploy
+install -d -o "$deploy_user" -g "$deploy_user" -m 0750 /var/lib/assets-deploy
+git -C "$repo" rev-parse HEAD >/var/lib/assets-deploy/deployed-commit
+chown "$deploy_user:$deploy_user" /var/lib/assets-deploy/deployed-commit; chmod 0640 /var/lib/assets-deploy/deployed-commit
+
+cat >/etc/apache2/sites-available/assets.conf <<ENV
+<VirtualHost *:443>
+    ServerName assets.gcuk.net
+    DocumentRoot $repo/public
+    <Directory $repo/public>
+        Options -Indexes
+        AllowOverride None
+        Require all granted
+    </Directory>
+    ErrorLog \${APACHE_LOG_DIR}/assets_error.log
+    CustomLog \${APACHE_LOG_DIR}/assets_access.log combined
+    SSLEngine on
+    SSLCertificateFile $certificate
+    SSLCertificateKeyFile $private_key
+</VirtualHost>
+ENV
+a2enmod ssl
+a2ensite assets.conf
+apache2ctl configtest
+systemctl reload apache2
+
+echo 'Assets host bootstrap completed.'
+echo 'Database credentials were stored only in /var/www/assets/.env.'
+echo 'Next: configure the Assets Keycloak client and MasterData API client, then run scripts/deploy-production.sh.'
