@@ -7,7 +7,8 @@ import './style.css';
 
 const api = async <T,>(path: string, init?: RequestInit): Promise<T> => {
   const csrf = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
-  const response = await fetch(`/api/index.php?path=${encodeURIComponent(path)}`, { headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, ...(init?.headers ?? {}) }, ...init });
+  const [route, query = ''] = path.split('?', 2);
+  const response = await fetch(`/api/index.php?path=${encodeURIComponent(route)}${query ? `&${query}` : ''}`, { headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, ...(init?.headers ?? {}) }, ...init });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error ?? 'Request failed.');
   return data as T;
@@ -20,7 +21,7 @@ type AssetForm = { description: string; plant_number: string; serial_number: str
 function App() {
   const [query, setQuery] = useState(''); const [compliance, setCompliance] = useState(''); const [page, setPage] = useState(1); const [showForm, setShowForm] = useState(false); const [selected, setSelected] = useState<string | null>(null); const client = useQueryClient();
   const dashboard = useQuery({ queryKey: ['dashboard'], queryFn: async () => dashboardSchema.parse(await api('dashboard')) });
-  const assets = useQuery({ queryKey: ['assets', query, compliance, page], queryFn: async () => listSchema.parse(await api(`assets&q=${encodeURIComponent(query)}&compliance=${compliance}&page=${page}`)) });
+  const assets = useQuery({ queryKey: ['assets', query, compliance, page], queryFn: async () => listSchema.parse(await api(`assets?q=${encodeURIComponent(query)}&compliance=${compliance}&page=${page}`)) });
   const form = useForm<AssetForm>({ defaultValues: { lifecycle_status: 'active', in_service: true, description: '', plant_number: '', serial_number: '', asset_group: '', manufacturer: '', location_name: '', sub_location: '' } });
   const create = useMutation({ mutationFn: (data: AssetForm) => api('assets', { method: 'POST', body: JSON.stringify(data) }), onSuccess: () => { client.invalidateQueries({ queryKey: ['assets'] }); client.invalidateQueries({ queryKey: ['dashboard'] }); form.reset(); setShowForm(false); } });
   const metrics = dashboard.data;
