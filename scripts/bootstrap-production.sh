@@ -27,6 +27,19 @@ git diff --quiet && git diff --cached --quiet || { echo 'Assets checkout has tra
 [[ "$(git branch --show-current)" == main ]] || { echo 'Assets checkout must be on main.' >&2; exit 1; }
 
 apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl
+curl --fail --silent --show-error --location --output /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb
+dpkg -i /tmp/debsuryorg-archive-keyring.deb
+rm -f /tmp/debsuryorg-archive-keyring.deb /etc/apt/sources.list.d/php.list
+. /etc/os-release
+cat >/etc/apt/sources.list.d/php.sources <<EOF
+Types: deb
+URIs: https://packages.sury.org/php/
+Suites: ${VERSION_CODENAME}
+Components: main
+Signed-By: /usr/share/keyrings/debsuryorg-archive-keyring.gpg
+EOF
+apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y php8.5-zip
 php -m | grep -Fqx zip || { echo 'PHP 8.5 Zip extension is unavailable after installation.' >&2; exit 1; }
 
