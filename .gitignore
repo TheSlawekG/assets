@@ -1,0 +1,6 @@
+.env
+storage/uploads/
+public/assets/app.js
+public/assets/app.css
+public/assets/assets/
+node_modules/

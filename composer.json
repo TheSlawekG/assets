@@ -1,0 +1,8 @@
+{
+  "name": "guala/assets",
+  "description": "Guala Closures Assets and Compliance Register",
+  "type": "project",
+  "require": {
+    "php": ">=8.2"
+  }
+}
