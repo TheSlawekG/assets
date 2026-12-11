@@ -20,6 +20,8 @@ final class AssetsRepository
                 'overdue' => 'EXISTS (SELECT 1 FROM inspection_requirements ir WHERE ir.asset_id=a.id AND ir.status_override="normal" AND ir.next_due_on < CURDATE())',
                 'due_30' => 'EXISTS (SELECT 1 FROM inspection_requirements ir WHERE ir.asset_id=a.id AND ir.status_override="normal" AND ir.next_due_on BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 30 DAY))',
                 'no_date' => 'EXISTS (SELECT 1 FROM inspection_requirements ir WHERE ir.asset_id=a.id AND ir.next_due_on IS NULL)',
+                'open_actions' => "EXISTS (SELECT 1 FROM findings f WHERE f.asset_id=a.id AND f.status='open')",
+                'overdue_actions' => "EXISTS (SELECT 1 FROM findings f WHERE f.asset_id=a.id AND f.status='open' AND f.target_completion_on<CURDATE())",
                 default => '1=1'
             };
         }

@@ -1,0 +1,21 @@
+.metric-button {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.metric-button:hover strong,
+.metric-button:focus-visible strong {
+  color: #006c90;
+}
+
+.metric-button:focus-visible {
+  outline: 3px solid #00a5d2;
+  outline-offset: 4px;
+}
