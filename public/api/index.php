@@ -11,8 +11,8 @@ try {
     if ($method === 'GET' && $path === 'dashboard') {
         assets_require_role('viewer','asset_editor','compliance_manager');
         $row=$pdo->query("SELECT COUNT(*) total_assets,SUM(lifecycle_status='active') active_assets FROM assets")->fetch();
-        $row += $pdo->query("SELECT SUM(next_due_on<CURDATE() AND status_override='normal') overdue,SUM(next_due_on BETWEEN CURDATE() AND DATE_ADD(CURDATE(),INTERVAL 30 DAY) AND status_override='normal') due_30,SUM(next_due_on IS NULL) no_date FROM inspection_requirements")->fetch();
-        $row += $pdo->query("SELECT SUM(status='open') open_findings,SUM(status='open' AND target_completion_on<CURDATE()) overdue_actions FROM findings")->fetch(); assets_json($row);
+        $row += $pdo->query("SELECT SUM(ir.next_due_on<CURDATE() AND ir.status_override='normal') overdue,SUM(ir.next_due_on BETWEEN CURDATE() AND DATE_ADD(CURDATE(),INTERVAL 30 DAY) AND ir.status_override='normal') due_30,SUM(ir.next_due_on IS NULL) no_date FROM inspection_requirements ir JOIN assets a ON a.id=ir.asset_id WHERE a.lifecycle_status='active'")->fetch();
+        $row += $pdo->query("SELECT SUM(f.status='open') open_findings,SUM(f.status='open' AND f.target_completion_on<CURDATE()) overdue_actions FROM findings f JOIN assets a ON a.id=f.asset_id WHERE a.lifecycle_status='active'")->fetch(); assets_json($row);
     }
     if ($method === 'GET' && $path === 'import-status') {
         assets_require_role('viewer','asset_editor','compliance_manager');
