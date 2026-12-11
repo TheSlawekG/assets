@@ -25,7 +25,11 @@ final class AssetsRepository
         }
         $sqlWhere = implode(' AND ', $where);
         $count = $this->pdo->prepare("SELECT COUNT(*) FROM assets a WHERE $sqlWhere"); $count->execute($params);
-        $sql = "SELECT BIN_TO_UUID(a.id) id,a.plant_number,a.old_plant_number,a.serial_number,a.asset_group,a.description,a.manufacturer,a.lifecycle_status,a.in_service,a.location_name,a.sub_location,a.grid_position, MIN(ir.next_due_on) AS next_due_on, SUM(ir.next_due_on < CURDATE() AND ir.status_override='normal') AS overdue_count FROM assets a LEFT JOIN inspection_requirements ir ON ir.asset_id=a.id WHERE $sqlWhere GROUP BY a.id ORDER BY a.description,a.plant_number LIMIT :limit OFFSET :offset";
+        $sort = (string) ($filters['sort'] ?? 'description');
+        $sortColumns = ['plant_number' => 'COALESCE(a.plant_number,a.old_plant_number)', 'description' => 'a.description', 'asset_group' => 'a.asset_group', 'location' => 'a.location_name', 'next_due_on' => 'next_due_on', 'compliance' => 'overdue_count'];
+        $sortColumn = $sortColumns[$sort] ?? $sortColumns['description'];
+        $direction = strtolower((string) ($filters['direction'] ?? 'asc')) === 'desc' ? 'DESC' : 'ASC';
+        $sql = "SELECT BIN_TO_UUID(a.id) id,a.plant_number,a.old_plant_number,a.serial_number,a.asset_group,a.description,a.manufacturer,a.lifecycle_status,a.in_service,a.location_name,a.sub_location,a.grid_position, MIN(ir.next_due_on) AS next_due_on, SUM(ir.next_due_on < CURDATE() AND ir.status_override='normal') AS overdue_count FROM assets a LEFT JOIN inspection_requirements ir ON ir.asset_id=a.id WHERE $sqlWhere GROUP BY a.id ORDER BY $sortColumn $direction,a.id LIMIT :limit OFFSET :offset";
         $stmt = $this->pdo->prepare($sql); foreach ($params as $key => $value) $stmt->bindValue(':'.$key, $value); $stmt->bindValue(':limit', $perPage, PDO::PARAM_INT); $stmt->bindValue(':offset', ($page - 1) * $perPage, PDO::PARAM_INT); $stmt->execute();
         return ['items' => $stmt->fetchAll(), 'page' => $page, 'per_page' => $perPage, 'total' => (int) $count->fetchColumn()];
     }
