@@ -3,5 +3,200 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from './api';
 import './shopfloor.css';
-const assetSchema=z.object({id:z.string(),plant_number:z.string().nullable(),old_plant_number:z.string().nullable(),serial_number:z.string().nullable(),description:z.string(),asset_group:z.string().nullable(),location_name:z.string().nullable(),sub_location:z.string().nullable(),grid_position:z.string().nullable(),next_due_on:z.string().nullable(),x_percent:z.union([z.number(),z.string()]).nullable(),y_percent:z.union([z.number(),z.string()]).nullable()});const mapSchema=z.object({items:z.array(assetSchema)});const MIN_ZOOM=1,MAX_ZOOM=2,ZOOM_STEP=.25;type MapAsset=z.infer<typeof assetSchema>;type Pan={x:number;y:number};type Point={x:number;y:number};const assetName=(a:MapAsset)=>a.plant_number||a.old_plant_number||a.description;const hasPosition=(a:MapAsset)=>a.x_percent!==null&&a.y_percent!==null;const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
-export function Shopfloor({canEdit}:{canEdit:boolean}){const[query,setQuery]=useState('');const[selectedId,setSelectedId]=useState<string|null>(null);const[moving,setMoving]=useState(false);const[hoveredId,setHoveredId]=useState<string|null>(null);const[pinnedTooltipId,setPinnedTooltipId]=useState<string|null>(null);const[zoom,setZoom]=useState(MIN_ZOOM);const[pan,setPan]=useState<Pan>({x:0,y:0});const canvas=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null),panRef=useRef<Pan>({x:0,y:0}),pointers=useRef(new Map<number,Point>()),dragStart=useRef<{pointer:Point;pan:Pan}|null>(null),pinchStart=useRef<{distance:number;zoom:number}|null>(null),suppressClick=useRef(false);const client=useQueryClient();const clampPan=(candidate:Pan,sizeMultiplier=1):Pan=>{if(!canvas.current||!stage.current)return candidate;const x=Math.max(0,(canvas.current.offsetWidth*sizeMultiplier-stage.current.clientWidth)/2),y=Math.max(0,(canvas.current.offsetHeight*sizeMultiplier-stage.current.clientHeight)/2);return{x:Math.max(-x,Math.min(x,candidate.x)),y:Math.max(-y,Math.min(y,candidate.y))}};const setMapPan=(candidate:Pan,sizeMultiplier=1)=>{const next=clampPan(candidate,sizeMultiplier);panRef.current=next;setPan(next)};const setMapZoom=(candidate:number)=>{const next=Math.max(MIN_ZOOM,Math.min(MAX_ZOOM,Math.round(candidate*100)/100));setZoom(next);setMapPan(panRef.current,next/zoom)};const assets=useQuery({queryKey:['shopfloor-assets',query],queryFn:async()=>mapSchema.parse(await api(`shopfloor/assets?q=${encodeURIComponent(query)}`))});const selected=useMemo(()=>assets.data?.items.find(a=>a.id===selectedId)??null,[assets.data,selectedId]);const save=useMutation({mutationFn:({assetId,x,y}:{assetId:string;x:number;y:number})=>api('shopfloor/positions',{method:'POST',body:JSON.stringify({asset_id:assetId,x_percent:x,y_percent:y})}),onSuccess:()=>{setMoving(false);client.invalidateQueries({queryKey:['shopfloor-assets']})}});const remove=useMutation({mutationFn:(assetId:string)=>api(`shopfloor/positions/${assetId}`,{method:'DELETE'}),onSuccess:()=>{setMoving(false);client.invalidateQueries({queryKey:['shopfloor-assets']})}});const placementMode=canEdit&&!!selected&&(!hasPosition(selected)||moving);const tooltip=assets.data?.items.find(a=>a.id===(pinnedTooltipId??hoveredId))??null;const place=(event:MouseEvent<HTMLDivElement>)=>{if(suppressClick.current){suppressClick.current=false;return}if(!canEdit||!selected||(hasPosition(selected)&&!moving)||!canvas.current)return;const b=canvas.current.getBoundingClientRect(),x=Math.max(0,Math.min(100,(event.clientX-b.left)/b.width*100)),y=Math.max(0,Math.min(100,(event.clientY-b.top)/b.height*100));save.mutate({assetId:selected.id,x,y})};const wheel=(event:WheelEvent<HTMLDivElement>)=>{if(!event.ctrlKey&&!event.metaKey)return;event.preventDefault();suppressClick.current=true;setMapZoom(zoom+(event.deltaY<0?ZOOM_STEP:-ZOOM_STEP))};const pointerDown=(event:PointerEvent<HTMLDivElement>)=>{pointers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});event.currentTarget.setPointerCapture(event.pointerId);if(pointers.current.size===2){const[a,b]=Array.from(pointers.current.values());pinchStart.current={distance:distance(a,b),zoom};dragStart.current=null}else if(zoom>MIN_ZOOM)dragStart.current={pointer:{x:event.clientX,y:event.clientY},pan:panRef.current}};const pointerMove=(event:PointerEvent<HTMLDivElement>)=>{if(!pointers.current.has(event.pointerId))return;pointers.current.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.current.size===2&&pinchStart.current){const[a,b]=Array.from(pointers.current.values());suppressClick.current=true;setMapZoom(pinchStart.current.zoom*distance(a,b)/pinchStart.current.distance);return}if(dragStart.current){const dx=event.clientX-dragStart.current.pointer.x,dy=event.clientY-dragStart.current.pointer.y;if(Math.abs(dx)>2||Math.abs(dy)>2)suppressClick.current=true;setMapPan({x:dragStart.current.pan.x+dx,y:dragStart.current.pan.y+dy})}};const pointerEnd=(event:PointerEvent<HTMLDivElement>)=>{pointers.current.delete(event.pointerId);pinchStart.current=null;if(pointers.current.size===1&&zoom>MIN_ZOOM){const point=Array.from(pointers.current.values())[0];dragStart.current={pointer:point,pan:panRef.current}}else dragStart.current=null};const canvasWidth=`min(${zoom*100}cqw, ${127.47*zoom}cqh)`;const canvasStyle={width:canvasWidth,left:`calc(50% + ${pan.x}px)`,top:`calc(50% + ${pan.y}px)`};return <section className="shopfloor" aria-label="Shopfloor asset map"><aside className="shopfloor-sidebar"><label className="shopfloor-search"><span className="visually-hidden">Search assets</span><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder="Plant no., serial, description…" aria-label="Search assets"/></label><div className="shopfloor-list" aria-live="polite">{assets.isLoading&&<p>Loading assets…</p>}{assets.isError&&<p className="error">{assets.error.message}</p>}{assets.data?.items.map(a=><button key={a.id} className={`shopfloor-asset ${a.id===selectedId?'is-selected':''}`} onClick={()=>{setSelectedId(a.id);setMoving(false)}}><strong>{assetName(a)}</strong><span>{a.description}</span><small>{[a.asset_group,a.location_name,a.grid_position].filter(Boolean).join(' · ')||'Location not recorded'}</small><em>{hasPosition(a)?'Mapped':'Not mapped'}</em></button>)}</div>{selected&&<section className="shopfloor-selection"><h3>{assetName(selected)}</h3><p>{selected.description}</p>{hasPosition(selected)?<>{canEdit&&<div className="shopfloor-actions"><button onClick={()=>setMoving(true)}>Move dot</button><button className="secondary" onClick={()=>{if(window.confirm(`Remove the map position for ${assetName(selected)}?`))remove.mutate(selected.id)}}>Remove dot</button></div>}<p className="hint">Its map position is highlighted.</p></>:canEdit?<p className="hint">Click and drag to pan, or click the map to place the asset.</p>:<p className="hint">No shopfloor position has been saved.</p>}{(save.isError||remove.isError)&&<p className="error">{(save.error||remove.error)?.message}</p>}</section>}</aside><section className={`shopfloor-map ${placementMode?'is-placing':''}`}>{placementMode&&<div className="shopfloor-map-caption"><span>Place {assetName(selected!)} on the map</span><button className="secondary" onClick={()=>setMoving(false)}>Cancel placement</button></div>}<div className={`shopfloor-stage ${zoom>MIN_ZOOM?'is-pannable':''}`} ref={stage} onWheel={wheel} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd}><div className="shopfloor-canvas" ref={canvas} style={canvasStyle} onClick={place} role={placementMode?'button':undefined} aria-label={placementMode?'Click the shopfloor map to save the asset position':undefined}><img src="/Shopfloor_full_with_external.png" alt="Gartcosh shopfloor plan" draggable={false} onDragStart={e=>e.preventDefault()}/>{assets.data?.items.filter(hasPosition).map(a=><button key={a.id} className={`shopfloor-dot ${a.id===selectedId?'is-blinking':''}`} style={{left:`${a.x_percent}%`,top:`${a.y_percent}%`}} onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();setSelectedId(a.id);setMoving(false);setPinnedTooltipId(a.id)}} onMouseEnter={()=>setHoveredId(a.id)} onMouseLeave={()=>setHoveredId(null)} onFocus={()=>setHoveredId(a.id)} onBlur={()=>setHoveredId(null)} aria-label={`Show ${assetName(a)} on the map`}/>) }{placementMode&&<div className="shopfloor-plus" aria-hidden="true">+</div>}{tooltip&&hasPosition(tooltip)&&<div className="shopfloor-tooltip" style={{left:`${tooltip.x_percent}%`,top:`${tooltip.y_percent}%`}}><strong>{assetName(tooltip)}</strong><span>{tooltip.description}</span><span>{[tooltip.asset_group,tooltip.location_name,tooltip.grid_position].filter(Boolean).join(' · ')}</span><span>Next due: {tooltip.next_due_on??'Not recorded'}</span></div>}</div><div className="shopfloor-zoom" aria-label="Map zoom controls"><button type="button" className="secondary" onPointerDown={e=>e.stopPropagation()} onClick={()=>setMapZoom(zoom-ZOOM_STEP)} disabled={zoom<=MIN_ZOOM} aria-label="Zoom out">−</button><button type="button" className="secondary shopfloor-zoom-reset" onPointerDown={e=>e.stopPropagation()} onClick={()=>{setMapZoom(MIN_ZOOM);setMapPan({x:0,y:0})}} disabled={zoom===MIN_ZOOM} aria-label="Reset zoom">100%</button><button type="button" className="secondary" onPointerDown={e=>e.stopPropagation()} onClick={()=>setMapZoom(zoom+ZOOM_STEP)} disabled={zoom>=MAX_ZOOM} aria-label="Zoom in">+</button></div></div></section></section>}
+
+const assetSchema = z.object({
+  id: z.string(), plant_number: z.string().nullable(), old_plant_number: z.string().nullable(),
+  serial_number: z.string().nullable(), description: z.string(), asset_group: z.string().nullable(),
+  location_name: z.string().nullable(), sub_location: z.string().nullable(), grid_position: z.string().nullable(),
+  next_due_on: z.string().nullable(), x_percent: z.union([z.number(), z.string()]).nullable(),
+  y_percent: z.union([z.number(), z.string()]).nullable(),
+});
+const mapSchema = z.object({ items: z.array(assetSchema) });
+const MIN_ZOOM = 1, MAX_ZOOM = 2, ZOOM_STEP = .25;
+type MapAsset = z.infer<typeof assetSchema>;
+type Point = { x: number; y: number };
+type Pan = Point;
+const assetName = (asset: MapAsset) => asset.plant_number || asset.old_plant_number || asset.description;
+const hasPosition = (asset: MapAsset) => asset.x_percent !== null && asset.y_percent !== null;
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+
+export function Shopfloor({ canEdit }: { canEdit: boolean }) {
+  const [query, setQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [pinnedTooltipId, setPinnedTooltipId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(MIN_ZOOM);
+  const [pan, setPan] = useState<Pan>({ x: 0, y: 0 });
+  const canvas = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const panRef = useRef<Pan>({ x: 0, y: 0 });
+  const pointers = useRef(new Map<number, Point>());
+  const dragStart = useRef<{ pointer: Point; pan: Pan } | null>(null);
+  const pinchStart = useRef<{ distance: number; zoom: number } | null>(null);
+  const suppressClick = useRef(false);
+  const client = useQueryClient();
+
+  const clampPan = (candidate: Pan, sizeMultiplier = 1): Pan => {
+    if (!canvas.current || !stage.current) return candidate;
+    const x = Math.max(0, (canvas.current.offsetWidth * sizeMultiplier - stage.current.clientWidth) / 2);
+    const y = Math.max(0, (canvas.current.offsetHeight * sizeMultiplier - stage.current.clientHeight) / 2);
+    return { x: Math.max(-x, Math.min(x, candidate.x)), y: Math.max(-y, Math.min(y, candidate.y)) };
+  };
+  const setMapPan = (candidate: Pan, sizeMultiplier = 1) => {
+    const next = clampPan(candidate, sizeMultiplier);
+    panRef.current = next;
+    setPan(next);
+  };
+  const setMapZoom = (candidate: number) => {
+    const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(candidate * 100) / 100));
+    setZoom(next);
+    setMapPan(panRef.current, next / zoom);
+  };
+  const assets = useQuery({
+    queryKey: ['shopfloor-assets', query],
+    queryFn: async () => mapSchema.parse(await api(`shopfloor/assets?q=${encodeURIComponent(query)}`)),
+  });
+  const selected = useMemo(
+    () => assets.data?.items.find((asset) => asset.id === selectedId) ?? null,
+    [assets.data, selectedId],
+  );
+  const save = useMutation({
+    mutationFn: ({ assetId, x, y }: { assetId: string; x: number; y: number }) =>
+      api('shopfloor/positions', { method: 'POST', body: JSON.stringify({ asset_id: assetId, x_percent: x, y_percent: y }) }),
+    onSuccess: () => { setMoving(false); client.invalidateQueries({ queryKey: ['shopfloor-assets'] }); },
+  });
+  const remove = useMutation({
+    mutationFn: (assetId: string) => api(`shopfloor/positions/${assetId}`, { method: 'DELETE' }),
+    onSuccess: () => { setMoving(false); client.invalidateQueries({ queryKey: ['shopfloor-assets'] }); },
+  });
+  const placementMode = canEdit && !!selected && (!hasPosition(selected) || moving);
+  const tooltip = assets.data?.items.find((asset) => asset.id === (pinnedTooltipId ?? hoveredId)) ?? null;
+
+  const place = (event: MouseEvent<HTMLDivElement>) => {
+    if (suppressClick.current) { suppressClick.current = false; return; }
+    if (!canEdit || !selected || (hasPosition(selected) && !moving) || !canvas.current) return;
+    const bounds = canvas.current.getBoundingClientRect();
+    const x = Math.max(0, Math.min(100, (event.clientX - bounds.left) / bounds.width * 100));
+    const y = Math.max(0, Math.min(100, (event.clientY - bounds.top) / bounds.height * 100));
+    save.mutate({ assetId: selected.id, x, y });
+  };
+  const wheel = (event: WheelEvent<HTMLDivElement>) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    suppressClick.current = true;
+    setMapZoom(zoom + (event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP));
+  };
+  const pointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    suppressClick.current = false;
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (pointers.current.size === 2) {
+      const [a, b] = Array.from(pointers.current.values());
+      pinchStart.current = { distance: distance(a, b), zoom };
+      dragStart.current = null;
+    } else if (zoom > MIN_ZOOM) {
+      dragStart.current = { pointer: { x: event.clientX, y: event.clientY }, pan: panRef.current };
+    }
+  };
+  const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.has(event.pointerId)) return;
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.current.size === 2 && pinchStart.current) {
+      const [a, b] = Array.from(pointers.current.values());
+      suppressClick.current = true;
+      setMapZoom(pinchStart.current.zoom * distance(a, b) / pinchStart.current.distance);
+      return;
+    }
+    if (!dragStart.current) return;
+    const x = event.clientX - dragStart.current.pointer.x;
+    const y = event.clientY - dragStart.current.pointer.y;
+    if (Math.abs(x) > 2 || Math.abs(y) > 2) suppressClick.current = true;
+    setMapPan({ x: dragStart.current.pan.x + x, y: dragStart.current.pan.y + y });
+  };
+  const pointerEnd = (event: PointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(event.pointerId);
+    pinchStart.current = null;
+    if (pointers.current.size === 1 && zoom > MIN_ZOOM) {
+      dragStart.current = { pointer: Array.from(pointers.current.values())[0], pan: panRef.current };
+    } else dragStart.current = null;
+  };
+  const canvasStyle = {
+    width: `min(${zoom * 100}cqw, ${127.47 * zoom}cqh)`,
+    left: `calc(50% + ${pan.x}px)`,
+    top: `calc(50% + ${pan.y}px)`,
+  };
+  const selectAsset = (asset: MapAsset) => { setSelectedId(asset.id); setMoving(false); };
+
+  return <section className="shopfloor" aria-label="Shopfloor asset map">
+    <aside className="shopfloor-sidebar">
+      <label className="shopfloor-search"><span className="visually-hidden">Search assets</span>
+        <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)}
+          placeholder="Plant no., serial, description…" aria-label="Search assets" />
+      </label>
+      <div className="shopfloor-list" aria-live="polite">
+        {assets.isLoading && <p>Loading assets…</p>}
+        {assets.isError && <p className="error">{assets.error.message}</p>}
+        {assets.data?.items.map((asset) => <button key={asset.id}
+          className={`shopfloor-asset ${asset.id === selectedId ? 'is-selected' : ''}`}
+          onClick={() => selectAsset(asset)}>
+          <strong>{assetName(asset)}</strong><span>{asset.description}</span>
+          <small>{[asset.asset_group, asset.location_name, asset.grid_position].filter(Boolean).join(' · ') || 'Location not recorded'}</small>
+          <em>{hasPosition(asset) ? 'Mapped' : 'Not mapped'}</em>
+        </button>)}
+      </div>
+      {selected && <section className="shopfloor-selection">
+        <h3>{assetName(selected)}</h3><p>{selected.description}</p>
+        {hasPosition(selected) ? <>{canEdit && <div className="shopfloor-actions">
+          <button onClick={() => setMoving(true)}>Move dot</button>
+          <button className="secondary" onClick={() => {
+            if (window.confirm(`Remove the map position for ${assetName(selected)}?`)) remove.mutate(selected.id);
+          }}>Remove dot</button>
+        </div>}<p className="hint">Its map position is highlighted.</p></> : canEdit
+          ? <p className="hint">Click and drag to pan, or click the map to place the asset.</p>
+          : <p className="hint">No shopfloor position has been saved.</p>}
+        {(save.isError || remove.isError) && <p className="error">{(save.error || remove.error)?.message}</p>}
+      </section>}
+    </aside>
+    <section className={`shopfloor-map ${placementMode ? 'is-placing' : ''}`}>
+      {placementMode && <div className="shopfloor-map-caption"><span>Place {assetName(selected!)} on the map</span>
+        <button className="secondary" onClick={() => setMoving(false)}>Cancel placement</button></div>}
+      <div className={`shopfloor-stage ${zoom > MIN_ZOOM ? 'is-pannable' : ''}`} ref={stage}
+        onWheel={wheel} onPointerDown={pointerDown} onPointerMove={pointerMove}
+        onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onClick={place}>
+        <div className="shopfloor-canvas" ref={canvas} style={canvasStyle}
+          role={placementMode ? 'button' : undefined}
+          aria-label={placementMode ? 'Click the shopfloor map to save the asset position' : undefined}>
+          <img src="/Shopfloor_full_with_external.png" alt="Gartcosh shopfloor plan" draggable={false}
+            onDragStart={(event) => event.preventDefault()} />
+          {assets.data?.items.filter(hasPosition).map((asset) => <button key={asset.id}
+            className={`shopfloor-dot ${asset.id === selectedId ? 'is-blinking' : ''}`}
+            style={{ left: `${asset.x_percent}%`, top: `${asset.y_percent}%` }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => { event.stopPropagation(); selectAsset(asset); setPinnedTooltipId(asset.id); }}
+            onMouseEnter={() => setHoveredId(asset.id)} onMouseLeave={() => setHoveredId(null)}
+            onFocus={() => setHoveredId(asset.id)} onBlur={() => setHoveredId(null)}
+            aria-label={`Show ${assetName(asset)} on the map`} />)}
+          {placementMode && <div className="shopfloor-plus" aria-hidden="true">+</div>}
+          {tooltip && hasPosition(tooltip) && <div className="shopfloor-tooltip"
+            style={{ left: `${tooltip.x_percent}%`, top: `${tooltip.y_percent}%` }}>
+            <strong>{assetName(tooltip)}</strong><span>{tooltip.description}</span>
+            <span>{[tooltip.asset_group, tooltip.location_name, tooltip.grid_position].filter(Boolean).join(' · ')}</span>
+            <span>Next due: {tooltip.next_due_on ?? 'Not recorded'}</span>
+          </div>}
+        </div>
+        <div className="shopfloor-zoom" aria-label="Map zoom controls">
+          <button type="button" className="secondary" onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => { event.stopPropagation(); setMapZoom(zoom - ZOOM_STEP); }}
+            disabled={zoom <= MIN_ZOOM} aria-label="Zoom out">−</button>
+          <button type="button" className="secondary shopfloor-zoom-reset" onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => { event.stopPropagation(); setMapZoom(MIN_ZOOM); setMapPan({ x: 0, y: 0 }); }}
+            disabled={zoom === MIN_ZOOM} aria-label="Reset zoom">100%</button>
+          <button type="button" className="secondary" onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => { event.stopPropagation(); setMapZoom(zoom + ZOOM_STEP); }}
+            disabled={zoom >= MAX_ZOOM} aria-label="Zoom in">+</button>
+        </div>
+      </div>
+    </section>
+  </section>;
+}
