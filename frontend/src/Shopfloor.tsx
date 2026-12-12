@@ -138,7 +138,7 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
     <aside className="shopfloor-sidebar">
       <label className="shopfloor-search"><span className="visually-hidden">Search assets</span>
         <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)}
-          placeholder="Plant no., serial, description…" aria-label="Search assets" />
+          placeholder="Plant no., serial, description, not mapped…" aria-label="Search assets" />
       </label>
       <div className="shopfloor-list" aria-live="polite">
         {assets.isLoading && <p>Loading assets…</p>}
