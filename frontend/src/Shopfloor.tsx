@@ -137,14 +137,14 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
 
   return <section className="shopfloor" aria-label="Shopfloor asset map">
     <aside className="shopfloor-sidebar">
-      <label className="shopfloor-filter">Map status
-        <select value={mapStatus} onChange={(event) => setMapStatus(event.target.value as 'all' | 'mapped' | 'unmapped')}
-          style={{ display: 'block', width: '100%', minHeight: '42px', marginTop: '6px', marginBottom: '12px' }}>
+      <div className="shopfloor-filter">
+        <select aria-label="Map status" value={mapStatus} onChange={(event) => setMapStatus(event.target.value as 'all' | 'mapped' | 'unmapped')}
+          style={{ display: 'block', width: '100%', minHeight: '42px', marginBottom: '12px' }}>
           <option value="all">All assets</option>
           <option value="mapped">Mapped</option>
           <option value="unmapped">Not mapped</option>
         </select>
-      </label>
+      </div>
       <label className="shopfloor-search"><span className="visually-hidden">Search assets</span>
         <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)}
           placeholder="Plant no., serial, description…" aria-label="Search assets" />
