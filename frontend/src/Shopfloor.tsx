@@ -75,6 +75,7 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
 
   const place = (event: MouseEvent<HTMLDivElement>) => {
     if (suppressClick.current) { suppressClick.current = false; return; }
+    setPinnedTooltipId(null);
     if (!canEdit || !selected || (hasPosition(selected) && !moving) || !canvas.current) return;
     const bounds = canvas.current.getBoundingClientRect();
     const x = Math.max(0, Math.min(100, (event.clientX - bounds.left) / bounds.width * 100));
