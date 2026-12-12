@@ -136,7 +136,7 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
   const selectAsset = (asset: MapAsset) => { setSelectedId(asset.id); setMoving(false); };
 
   return <section className="shopfloor" aria-label="Shopfloor asset map">
-    <aside className="shopfloor-sidebar">
+    <aside className="shopfloor-sidebar" style={{ paddingTop: '10px' }}>
       <div className="shopfloor-filter">
         <select aria-label="Map status" value={mapStatus} onChange={(event) => setMapStatus(event.target.value as 'all' | 'mapped' | 'unmapped')}
           style={{ display: 'block', width: '100%', minHeight: '42px', marginBottom: '12px' }}>
