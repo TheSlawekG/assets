@@ -49,6 +49,47 @@ final class AssetsRepository
         return $result;
     }
 
+    public function shopfloorAssets(string $query): array
+    {
+        $where = ["a.lifecycle_status='active'"]; $params = [];
+        if ($query !== '') {
+            $where[] = '(a.plant_number LIKE :plant_number_query OR a.old_plant_number LIKE :old_plant_number_query OR a.serial_number LIKE :serial_number_query OR a.description LIKE :description_query OR a.manufacturer LIKE :manufacturer_query OR a.asset_group LIKE :asset_group_query OR a.location_name LIKE :location_name_query OR a.sub_location LIKE :sub_location_query OR EXISTS (SELECT 1 FROM asset_properties ap WHERE ap.asset_id=a.id AND ap.property_value LIKE :property_query))';
+            $like = '%' . $query . '%';
+            $params = [
+                'plant_number_query' => $like,
+                'old_plant_number_query' => $like,
+                'serial_number_query' => $like,
+                'description_query' => $like,
+                'manufacturer_query' => $like,
+                'asset_group_query' => $like,
+                'location_name_query' => $like,
+                'sub_location_query' => $like,
+                'property_query' => $like,
+            ];
+        }
+        $sql = 'SELECT BIN_TO_UUID(a.id) id,a.plant_number,a.old_plant_number,a.serial_number,a.description,a.asset_group,a.location_name,a.sub_location,a.grid_position,MIN(ir.next_due_on) next_due_on,amp.x_percent,amp.y_percent FROM assets a LEFT JOIN inspection_requirements ir ON ir.asset_id=a.id LEFT JOIN asset_map_positions amp ON amp.asset_id=a.id WHERE '.implode(' AND ', $where).' GROUP BY a.id ORDER BY a.description,a.plant_number LIMIT 1500';
+        $statement = $this->pdo->prepare($sql); $statement->execute($params); return $statement->fetchAll();
+    }
+
+    public function saveShopfloorPosition(array $input, string $actor): array
+    {
+        $assetId = (string) ($input['asset_id'] ?? ''); assets_uuid_bin($assetId);
+        $x = filter_var($input['x_percent'] ?? null, FILTER_VALIDATE_FLOAT); $y = filter_var($input['y_percent'] ?? null, FILTER_VALIDATE_FLOAT);
+        if ($x === false || $y === false || $x < 0 || $x > 100 || $y < 0 || $y > 100) throw new InvalidArgumentException('Map coordinates must be between 0 and 100.');
+        $asset = $this->pdo->prepare("SELECT 1 FROM assets WHERE id=UUID_TO_BIN(?) AND lifecycle_status='active'"); $asset->execute([$assetId]); if (!$asset->fetchColumn()) throw new InvalidArgumentException('Only active assets can be placed on the shopfloor map.');
+        $existing = $this->pdo->prepare('SELECT 1 FROM asset_map_positions WHERE asset_id=UUID_TO_BIN(?)'); $existing->execute([$assetId]); $action = $existing->fetchColumn() ? 'move' : 'place';
+        $statement = $this->pdo->prepare('INSERT INTO asset_map_positions(asset_id,x_percent,y_percent,created_by,updated_by) VALUES(UUID_TO_BIN(?),?,?,?,?) ON DUPLICATE KEY UPDATE x_percent=VALUES(x_percent),y_percent=VALUES(y_percent),updated_by=VALUES(updated_by)');
+        $statement->execute([$assetId, $x, $y, $actor, $actor]); assets_audit($this->pdo, $actor, $action, 'shopfloor_position', $assetId, ['x_percent' => $x, 'y_percent' => $y]);
+        return ['asset_id' => $assetId, 'x_percent' => $x, 'y_percent' => $y, 'action' => $action];
+    }
+
+    public function removeShopfloorPosition(string $assetId, string $actor): void
+    {
+        assets_uuid_bin($assetId); $statement = $this->pdo->prepare('DELETE FROM asset_map_positions WHERE asset_id=UUID_TO_BIN(?)'); $statement->execute([$assetId]);
+        if ($statement->rowCount() !== 1) throw new InvalidArgumentException('The asset has no saved shopfloor position.');
+        assets_audit($this->pdo, $actor, 'remove', 'shopfloor_position', $assetId);
+    }
+
     public function save(array $input, string $actor, ?string $id = null): string
     {
         $description = assets_string($input, 'description', 500, true);
