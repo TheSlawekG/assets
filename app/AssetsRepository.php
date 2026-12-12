@@ -49,9 +49,12 @@ final class AssetsRepository
         return $result;
     }
 
-    public function shopfloorAssets(string $query): array
+    public function shopfloorAssets(string $query, string $mapStatus = 'all'): array
     {
         $where = ["a.lifecycle_status='active'"]; $params = [];
+        if (!in_array($mapStatus, ['all', 'mapped', 'unmapped'], true)) throw new InvalidArgumentException('Invalid map status filter.');
+        if ($mapStatus === 'mapped') $where[] = 'amp.asset_id IS NOT NULL';
+        if ($mapStatus === 'unmapped') $where[] = 'amp.asset_id IS NULL';
         if ($query !== '') {
             $where[] = '(a.plant_number LIKE :plant_number_query OR a.old_plant_number LIKE :old_plant_number_query OR a.serial_number LIKE :serial_number_query OR a.description LIKE :description_query OR a.manufacturer LIKE :manufacturer_query OR a.asset_group LIKE :asset_group_query OR a.location_name LIKE :location_name_query OR a.sub_location LIKE :sub_location_query OR EXISTS (SELECT 1 FROM asset_properties ap WHERE ap.asset_id=a.id AND ap.property_value LIKE :property_query))';
             $like = '%' . $query . '%';

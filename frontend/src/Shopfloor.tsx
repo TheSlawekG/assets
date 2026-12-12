@@ -22,6 +22,7 @@ const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export function Shopfloor({ canEdit }: { canEdit: boolean }) {
   const [query, setQuery] = useState('');
+  const [mapStatus, setMapStatus] = useState<'all' | 'mapped' | 'unmapped'>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -54,8 +55,8 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
     setMapPan(panRef.current, next / zoom);
   };
   const assets = useQuery({
-    queryKey: ['shopfloor-assets', query],
-    queryFn: async () => mapSchema.parse(await api(`shopfloor/assets?q=${encodeURIComponent(query)}`)),
+    queryKey: ['shopfloor-assets', query, mapStatus],
+    queryFn: async () => mapSchema.parse(await api(`shopfloor/assets?q=${encodeURIComponent(query)}&map_status=${mapStatus}`)),
   });
   const selected = useMemo(
     () => assets.data?.items.find((asset) => asset.id === selectedId) ?? null,
@@ -136,9 +137,17 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
 
   return <section className="shopfloor" aria-label="Shopfloor asset map">
     <aside className="shopfloor-sidebar">
+      <label className="shopfloor-filter">Map status
+        <select value={mapStatus} onChange={(event) => setMapStatus(event.target.value as 'all' | 'mapped' | 'unmapped')}
+          style={{ display: 'block', width: '100%', minHeight: '42px', marginTop: '6px', marginBottom: '12px' }}>
+          <option value="all">All assets</option>
+          <option value="mapped">Mapped</option>
+          <option value="unmapped">Not mapped</option>
+        </select>
+      </label>
       <label className="shopfloor-search"><span className="visually-hidden">Search assets</span>
         <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)}
-          placeholder="Plant no., serial, description, not mapped…" aria-label="Search assets" />
+          placeholder="Plant no., serial, description…" aria-label="Search assets" />
       </label>
       <div className="shopfloor-list" aria-live="polite">
         {assets.isLoading && <p>Loading assets…</p>}

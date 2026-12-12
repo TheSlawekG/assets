@@ -6,7 +6,7 @@ try {
     $pdo = assets_db(); $repo = new AssetsRepository($pdo); $path = trim((string) ($_GET['path'] ?? ''), '/'); $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
     if ($method === 'GET' && $path === 'assets') { assets_require_role('viewer','asset_editor','compliance_manager'); assets_json($repo->list($_GET)); }
     if ($method === 'GET' && preg_match('#^assets/([0-9a-f-]{36})$#i', $path, $m)) { assets_require_role('viewer','asset_editor','compliance_manager'); assets_json($repo->get($m[1])); }
-    if ($method === 'GET' && $path === 'shopfloor/assets') { assets_require_role('viewer','asset_editor','compliance_manager'); assets_json(['items' => $repo->shopfloorAssets(trim((string) ($_GET['q'] ?? '')))]); }
+    if ($method === 'GET' && $path === 'shopfloor/assets') { assets_require_role('viewer','asset_editor','compliance_manager'); assets_json(['items' => $repo->shopfloorAssets(trim((string) ($_GET['q'] ?? '')), (string) ($_GET['map_status'] ?? 'all'))]); }
     if ($method === 'POST' && $path === 'shopfloor/positions') { assets_require_csrf(); $user = assets_require_role('asset_editor','compliance_manager'); assets_json($repo->saveShopfloorPosition(assets_input(), $user['id'])); }
     if ($method === 'DELETE' && preg_match('#^shopfloor/positions/([0-9a-f-]{36})$#i', $path, $m)) { assets_require_csrf(); $user = assets_require_role('asset_editor','compliance_manager'); $repo->removeShopfloorPosition($m[1], $user['id']); assets_json([], 204); }
     if ($method === 'POST' && $path === 'assets') { assets_require_csrf(); $user=assets_require_role('asset_editor','compliance_manager'); assets_json(['id'=>$repo->save(assets_input(),$user['id'])],201); }
