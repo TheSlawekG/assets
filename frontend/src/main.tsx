@@ -29,7 +29,7 @@ function App() {
   const changeSort = (key: SortKey) => { if (key === sort) setDirection(value => value === 'asc' ? 'desc' : 'asc'); else { setSort(key); setDirection('asc'); } setPage(1); };
   const applyMetricFilter = (filter: string) => { setLifecycle('active'); setCompliance(filter); setPage(1); };
   const listTitle = compliance === 'overdue' ? 'Overdue Inspections' : compliance === 'due_30' ? 'Inspections Due Within 30 Days' : compliance === 'no_date' ? 'Assets With No Inspection Date' : compliance === 'open_actions' ? 'Open Actions' : compliance === 'overdue_actions' ? 'Overdue Actions' : lifecycle === 'active' ? 'Live Asset List' : 'Decommissioned Assets';
-  if (isShopfloor) return <><Topbar shopfloor/><main className="office shopfloor-page"><Shopfloor canEdit={userRole === 'asset_editor' || userRole === 'compliance_manager'}/></main></>;
+  if (isShopfloor) return <><Topbar shopfloor/><main className="office shopfloor-page" style={{ paddingTop: '14px' }}><Shopfloor canEdit={userRole === 'asset_editor' || userRole === 'compliance_manager'}/></main></>;
   return <><Topbar/><main className="office">
     <section className="metrics" aria-label="Compliance summary">
       <Metric label="Active assets" value={metrics?.active_assets} onClick={()=>applyMetricFilter('')}/><Metric label="Overdue inspections" danger value={metrics?.overdue} onClick={()=>applyMetricFilter('overdue')}/><Metric label="Due within 30 days" warning value={metrics?.due_30} onClick={()=>applyMetricFilter('due_30')}/><Metric label="Open actions" value={metrics?.open_findings} onClick={()=>applyMetricFilter('open_actions')}/><Metric label="Overdue actions" danger value={metrics?.overdue_actions} onClick={()=>applyMetricFilter('overdue_actions')}/>
