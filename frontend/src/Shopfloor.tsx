@@ -160,9 +160,9 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
           <em>{hasPosition(asset) ? 'Mapped' : 'Not mapped'}</em>
         </button>)}
       </div>
-      {selected && <section className="shopfloor-selection">
-        <h3>{assetName(selected)}</h3><p>{selected.description}</p>
-        {hasPosition(selected) ? <>{canEdit && <div className="shopfloor-actions">
+      {selected && <section className="shopfloor-selection" style={{ textAlign: 'center' }}>
+        <h3 style={{ textAlign: 'left' }}>{assetName(selected)}</h3><p>{selected.description}</p>
+        {hasPosition(selected) ? <>{canEdit && <div className="shopfloor-actions" style={{ justifyContent: 'center' }}>
           <button onClick={() => setMoving(true)}>Move dot</button>
           <button className="secondary" onClick={() => {
             if (window.confirm(`Remove the map position for ${assetName(selected)}?`)) remove.mutate(selected.id);
