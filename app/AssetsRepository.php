@@ -43,10 +43,36 @@ final class AssetsRepository
         foreach ([
             'properties' => 'SELECT property_key,property_value FROM asset_properties WHERE asset_id=UUID_TO_BIN(?) ORDER BY property_key',
             'requirements' => 'SELECT id,inspection_type,interval_months,provider_name,last_completed_on,next_due_on,status_override FROM inspection_requirements WHERE asset_id=UUID_TO_BIN(?) ORDER BY next_due_on IS NULL,next_due_on',
-            'findings' => 'SELECT id,legacy_defect_id,finding_type,hse_priority,finding_text,status,action_owner_name,target_completion_on,actual_completion_on,action_progress FROM findings WHERE asset_id=UUID_TO_BIN(?) ORDER BY status,target_completion_on',
+            'events' => 'SELECT ie.id,ie.inspection_requirement_id,ir.inspection_type,ie.completed_on,ie.outcome,ie.report_reference,ie.notes,ie.completed_by,ie.created_at FROM inspection_events ie JOIN inspection_requirements ir ON ir.id=ie.inspection_requirement_id WHERE ir.asset_id=UUID_TO_BIN(?) ORDER BY ie.completed_on DESC,ie.id DESC',
+            'bookings' => 'SELECT ib.id,ib.inspection_requirement_id,ir.inspection_type,ib.booked_for,ib.service_type,ib.booking_status,ib.notes FROM inspection_bookings ib JOIN inspection_requirements ir ON ir.id=ib.inspection_requirement_id WHERE ir.asset_id=UUID_TO_BIN(?) ORDER BY ib.booked_for DESC,ib.id DESC',
+            'findings' => 'SELECT id,legacy_defect_id,finding_type,hse_priority,finding_text,status,action_owner_name,action_owner_employee_id,target_completion_on,actual_completion_on,action_progress,engineer_notes,she_notes FROM findings WHERE asset_id=UUID_TO_BIN(?) ORDER BY status,target_completion_on',
             'documents' => 'SELECT BIN_TO_UUID(id) id,original_filename,content_type,byte_size,created_at FROM documents WHERE asset_id=UUID_TO_BIN(?) ORDER BY created_at DESC'
         ] as $key => $sql) { $stmt = $this->pdo->prepare($sql); $stmt->execute([$id]); $result[$key] = $stmt->fetchAll(); }
         return $result;
+    }
+
+    public function audit(string $assetId, array $filters = []): array
+    {
+        assets_uuid_bin($assetId);
+        $where = ['(entity_type="asset" AND entity_id=:asset_id) OR (details IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(details,"$.asset_id"))=:asset_id)'];
+        $params = ['asset_id' => $assetId];
+        if (($actor = trim((string)($filters['actor'] ?? ''))) !== '') { $where[] = 'actor_id=:actor'; $params['actor'] = $actor; }
+        if (($action = trim((string)($filters['action'] ?? ''))) !== '') { $where[] = 'action=:action'; $params['action'] = $action; }
+        if (($from = trim((string)($filters['from'] ?? ''))) !== '') { $where[] = 'created_at>=:from'; $params['from'] = $from.' 00:00:00'; }
+        if (($to = trim((string)($filters['to'] ?? ''))) !== '') { $where[] = 'created_at<:to'; $params['to'] = (new DateTimeImmutable($to))->modify('+1 day')->format('Y-m-d 00:00:00'); }
+        $statement = $this->pdo->prepare('SELECT id,actor_id,action,entity_type,entity_id,details,created_at FROM audit_log WHERE '.implode(' AND ', array_map(static fn($part) => '('.$part.')', $where)).' ORDER BY id DESC LIMIT 200');
+        $statement->execute($params); $items = $statement->fetchAll();
+        foreach ($items as &$item) $item['details'] = $item['details'] ? json_decode((string)$item['details'], true, 512, JSON_THROW_ON_ERROR) : null;
+        return $items;
+    }
+
+    public function employees(): array
+    {
+        $employees = assets_masterdata_employees();
+        return array_values(array_filter(array_map(static function ($employee): ?array {
+            if (!is_array($employee) || !isset($employee['employee_id'], $employee['display_name'])) return null;
+            return ['employee_id' => (int)$employee['employee_id'], 'display_name' => (string)$employee['display_name']];
+        }, $employees)));
     }
 
     public function shopfloorAssets(string $query, string $mapStatus = 'all'): array
@@ -83,7 +109,7 @@ final class AssetsRepository
         $asset = $this->pdo->prepare("SELECT 1 FROM assets WHERE id=UUID_TO_BIN(?) AND lifecycle_status='active'"); $asset->execute([$assetId]); if (!$asset->fetchColumn()) throw new InvalidArgumentException('Only active assets can be placed on the shopfloor map.');
         $existing = $this->pdo->prepare('SELECT 1 FROM asset_map_positions WHERE asset_id=UUID_TO_BIN(?)'); $existing->execute([$assetId]); $action = $existing->fetchColumn() ? 'move' : 'place';
         $statement = $this->pdo->prepare('INSERT INTO asset_map_positions(asset_id,x_percent,y_percent,created_by,updated_by) VALUES(UUID_TO_BIN(?),?,?,?,?) ON DUPLICATE KEY UPDATE x_percent=VALUES(x_percent),y_percent=VALUES(y_percent),updated_by=VALUES(updated_by)');
-        $statement->execute([$assetId, $x, $y, $actor, $actor]); assets_audit($this->pdo, $actor, $action, 'shopfloor_position', $assetId, ['x_percent' => $x, 'y_percent' => $y]);
+        $statement->execute([$assetId, $x, $y, $actor, $actor]); assets_audit($this->pdo, $actor, $action, 'shopfloor_position', $assetId, ['asset_id' => $assetId, 'x_percent' => $x, 'y_percent' => $y]);
         return ['asset_id' => $assetId, 'x_percent' => $x, 'y_percent' => $y, 'action' => $action];
     }
 
@@ -91,7 +117,7 @@ final class AssetsRepository
     {
         assets_uuid_bin($assetId); $statement = $this->pdo->prepare('DELETE FROM asset_map_positions WHERE asset_id=UUID_TO_BIN(?)'); $statement->execute([$assetId]);
         if ($statement->rowCount() !== 1) throw new InvalidArgumentException('The asset has no saved shopfloor position.');
-        assets_audit($this->pdo, $actor, 'remove', 'shopfloor_position', $assetId);
+        assets_audit($this->pdo, $actor, 'remove', 'shopfloor_position', $assetId, ['asset_id' => $assetId]);
     }
 
     public function save(array $input, string $actor, ?string $id = null): string
@@ -105,8 +131,11 @@ final class AssetsRepository
         $values['lifecycle_status'] = in_array($input['lifecycle_status'] ?? 'active', ['active','decommissioned'], true) ? $input['lifecycle_status'] : throw new InvalidArgumentException('Invalid lifecycle status.');
         $values['masterdata_machine_id'] = isset($input['masterdata_machine_id']) && $input['masterdata_machine_id'] !== '' ? filter_var($input['masterdata_machine_id'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]) : null;
         if ($values['masterdata_machine_id'] === false) throw new InvalidArgumentException('masterdata_machine_id is invalid.');
-        if ($id === null) { $id = assets_uuid(); $columns = array_keys($values); $stmt = $this->pdo->prepare('INSERT INTO assets (id,'.implode(',',$columns).',created_by) VALUES (UUID_TO_BIN(:id),'.implode(',',array_map(fn($x)=>':'.$x,$columns)).',:actor)'); $stmt->execute(['id'=>$id,'actor'=>$actor] + $values); assets_audit($this->pdo,$actor,'create','asset',$id); }
-        else { $set = implode(',',array_map(fn($x)=>"$x=:$x", array_keys($values))); $stmt=$this->pdo->prepare("UPDATE assets SET $set WHERE id=UUID_TO_BIN(:id)"); $stmt->execute(['id'=>$id]+$values); if (!$stmt->rowCount()) $this->get($id); assets_audit($this->pdo,$actor,'update','asset',$id,array_keys($values)); }
+        $values['responsible_employee_id'] = isset($input['responsible_employee_id']) && $input['responsible_employee_id'] !== '' ? filter_var($input['responsible_employee_id'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]) : null;
+        if ($values['responsible_employee_id'] === false) throw new InvalidArgumentException('responsible_employee_id is invalid.');
+        if ($values['responsible_employee_id'] !== null && !in_array($values['responsible_employee_id'], array_column($this->employees(), 'employee_id'), true)) throw new InvalidArgumentException('Select an active MasterData employee.');
+        if ($id === null) { $id = assets_uuid(); $columns = array_keys($values); $stmt = $this->pdo->prepare('INSERT INTO assets (id,'.implode(',',$columns).',created_by) VALUES (UUID_TO_BIN(:id),'.implode(',',array_map(fn($x)=>':'.$x,$columns)).',:actor)'); $stmt->execute(['id'=>$id,'actor'=>$actor] + $values); assets_audit_change($this->pdo,$actor,'create','asset',$id,null,$values); if($values['responsible_employee_id']!==null)assets_enqueue_notification($this->pdo,'asset_assigned',$values['responsible_employee_id'],['asset_id'=>$id,'asset_description'=>$description,'item_id'=>$id]); }
+        else { $before=$this->get($id); $set = implode(',',array_map(fn($x)=>"$x=:$x", array_keys($values))); $stmt=$this->pdo->prepare("UPDATE assets SET $set WHERE id=UUID_TO_BIN(:id)"); $stmt->execute(['id'=>$id]+$values); assets_audit_change($this->pdo,$actor,'update','asset',$id,array_intersect_key($before,$values),$values); if($values['responsible_employee_id']!==null&&(int)$before['responsible_employee_id']!==$values['responsible_employee_id'])assets_enqueue_notification($this->pdo,'asset_assigned',$values['responsible_employee_id'],['asset_id'=>$id,'asset_description'=>$description,'item_id'=>$id]); }
         return $id;
     }
 }

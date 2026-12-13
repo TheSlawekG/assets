@@ -6,7 +6,7 @@ Provision an Assets API client scoped to that project. Its secret belongs only i
 
 Configure the Keycloak client ID `assets` as confidential authorization-code flow with PKCE S256, no direct grants, the `ad_object_guid` mapper, and the sole redirect URI `https://assets.gcuk.net/auth/callback.php`.
 
-For reminders, add a MasterData notification policy named `assets_compliance_email` and a protected `POST /api/v1/assets-notification-delivery.php` endpoint. It must authenticate the Assets API client, deduplicate by `delivery_key`, verify the requested employee remains active and authorised for `assets`, and send via MasterData-owned SMTP. It must not return email addresses or SMTP data to Assets.
+For reminders, MasterData provides the `assets_compliance_email` policy, the protected `POST /api/v1/assets-notification-delivery.php` endpoint, and `GET /api/v1/assets-assignees.php`. They authenticate the Assets API client, deduplicate by `delivery_key`, verify selected employees remain active and AD-enabled, and send through MasterData-owned SMTP. Assignment does not grant Assets access and neither endpoint returns employee email addresses or SMTP data to Assets.
 
 ## Deployment prerequisites
 

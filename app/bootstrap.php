@@ -68,6 +68,27 @@ function assets_audit(PDO $pdo, string $actor, string $action, string $type, str
     $stmt->execute([$actor, $action, $type, $id, json_encode($details, JSON_THROW_ON_ERROR)]);
 }
 
+function assets_audit_change(PDO $pdo, string $actor, string $action, string $type, string $id, ?array $before, ?array $after): void
+{
+    assets_audit($pdo, $actor, $action, $type, $id, array_filter(['before' => $before, 'after' => $after], static fn ($value) => $value !== null));
+}
+
+function assets_enqueue_notification(PDO $pdo, string $event, ?int $recipientEmployeeId, array $payload): void
+{
+    $key = hash('sha256', $event.'|'.($payload['asset_id'] ?? '').'|'.($payload['item_id'] ?? '').'|'.microtime(true));
+    $stmt = $pdo->prepare('INSERT INTO notification_outbox(delivery_key,event_type,recipient_employee_id,payload,next_attempt_at) VALUES(?,?,?,?,UTC_TIMESTAMP())');
+    $stmt->execute([$key, $event, $recipientEmployeeId, json_encode($payload, JSON_THROW_ON_ERROR)]);
+}
+
+function assets_date(array $input, string $key, bool $required = false): ?string
+{
+    $value = assets_string($input, $key, 10, $required);
+    if ($value === null) return null;
+    $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+    if (!$date || $date->format('Y-m-d') !== $value) throw new InvalidArgumentException("$key must be a valid date.");
+    return $value;
+}
+
 function assets_json(mixed $data, int $status = 200): never
 {
     http_response_code($status);
