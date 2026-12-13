@@ -54,25 +54,31 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
     setZoom(next);
     setMapPan(panRef.current, next / zoom);
   };
-  const assets = useQuery({
+  const listAssets = useQuery({
     queryKey: ['shopfloor-assets', query, mapStatus],
     queryFn: async () => mapSchema.parse(await api(`shopfloor/assets?q=${encodeURIComponent(query)}&map_status=${mapStatus}`)),
   });
+  const mapAssets = useQuery({
+    queryKey: ['shopfloor-map-assets'],
+    queryFn: async () => mapSchema.parse(await api('shopfloor/assets')),
+  });
   const selected = useMemo(
-    () => assets.data?.items.find((asset) => asset.id === selectedId) ?? null,
-    [assets.data, selectedId],
+    () => listAssets.data?.items.find((asset) => asset.id === selectedId)
+      ?? mapAssets.data?.items.find((asset) => asset.id === selectedId)
+      ?? null,
+    [listAssets.data, mapAssets.data, selectedId],
   );
   const save = useMutation({
     mutationFn: ({ assetId, x, y }: { assetId: string; x: number; y: number }) =>
       api('shopfloor/positions', { method: 'POST', body: JSON.stringify({ asset_id: assetId, x_percent: x, y_percent: y }) }),
-    onSuccess: () => { setMoving(false); client.invalidateQueries({ queryKey: ['shopfloor-assets'] }); },
+    onSuccess: () => { setMoving(false); client.invalidateQueries({ queryKey: ['shopfloor-assets'] }); client.invalidateQueries({ queryKey: ['shopfloor-map-assets'] }); },
   });
   const remove = useMutation({
     mutationFn: (assetId: string) => api(`shopfloor/positions/${assetId}`, { method: 'DELETE' }),
-    onSuccess: () => { setMoving(false); client.invalidateQueries({ queryKey: ['shopfloor-assets'] }); },
+    onSuccess: () => { setMoving(false); client.invalidateQueries({ queryKey: ['shopfloor-assets'] }); client.invalidateQueries({ queryKey: ['shopfloor-map-assets'] }); },
   });
   const placementMode = canEdit && !!selected && (!hasPosition(selected) || moving);
-  const tooltip = assets.data?.items.find((asset) => asset.id === (pinnedTooltipId ?? hoveredId)) ?? null;
+  const tooltip = mapAssets.data?.items.find((asset) => asset.id === (pinnedTooltipId ?? hoveredId)) ?? null;
 
   const place = (event: MouseEvent<HTMLDivElement>) => {
     if (suppressClick.current) { suppressClick.current = false; return; }
@@ -150,9 +156,9 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
           placeholder="Plant no., serial, description…" aria-label="Search assets" />
       </label>
       <div className="shopfloor-list" aria-live="polite">
-        {assets.isLoading && <p>Loading assets…</p>}
-        {assets.isError && <p className="error">{assets.error.message}</p>}
-        {assets.data?.items.map((asset) => <button key={asset.id}
+        {listAssets.isLoading && <p>Loading assets…</p>}
+        {listAssets.isError && <p className="error">{listAssets.error.message}</p>}
+        {listAssets.data?.items.map((asset) => <button key={asset.id}
           className={`shopfloor-asset ${asset.id === selectedId ? 'is-selected' : ''}`}
           onClick={() => selectAsset(asset)}>
           <strong>{assetName(asset)}</strong><span>{asset.description}</span>
@@ -184,7 +190,7 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
           aria-label={placementMode ? 'Click the shopfloor map to save the asset position' : undefined}>
           <img src="/Shopfloor_full_with_external.png" alt="Gartcosh shopfloor plan" draggable={false}
             onDragStart={(event) => event.preventDefault()} />
-          {assets.data?.items.filter(hasPosition).map((asset) => <button key={asset.id}
+          {mapAssets.data?.items.filter(hasPosition).map((asset) => <button key={asset.id}
             className={`shopfloor-dot ${asset.id === selectedId ? 'is-blinking' : ''}`}
             style={{ left: `${asset.x_percent}%`, top: `${asset.y_percent}%` }}
             onPointerDown={(event) => event.stopPropagation()}
