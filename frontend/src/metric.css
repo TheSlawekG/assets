@@ -19,3 +19,24 @@
   outline: 3px solid #00a5d2;
   outline-offset: 4px;
 }
+
+.metric-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.metric-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  color: #006c90;
+  font-size: .7rem;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1;
+}
