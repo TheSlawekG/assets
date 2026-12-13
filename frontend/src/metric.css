@@ -20,13 +20,13 @@
   outline-offset: 4px;
 }
 
-.metric-label {
+.metrics article .metric-label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-.metric-info {
+.metrics article .metric-info {
   display: inline-flex;
   align-items: center;
   justify-content: center;
