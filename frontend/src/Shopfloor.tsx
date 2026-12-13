@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from './api';
 import './shopfloor.css';
+import './shopfloor-status.css';
 
 const assetSchema = z.object({
   id: z.string(), plant_number: z.string().nullable(), old_plant_number: z.string().nullable(),
@@ -10,6 +11,7 @@ const assetSchema = z.object({
   location_name: z.string().nullable(), sub_location: z.string().nullable(), grid_position: z.string().nullable(),
   next_due_on: z.string().nullable(), x_percent: z.union([z.number(), z.string()]).nullable(),
   y_percent: z.union([z.number(), z.string()]).nullable(),
+  map_compliance_status: z.enum(['critical', 'warning', 'unknown', 'ok']),
 });
 const mapSchema = z.object({ items: z.array(assetSchema) });
 const MIN_ZOOM = 1, MAX_ZOOM = 2, ZOOM_STEP = .25;
@@ -19,6 +21,9 @@ type Pan = Point;
 const assetName = (asset: MapAsset) => asset.plant_number || asset.old_plant_number || asset.description;
 const hasPosition = (asset: MapAsset) => asset.x_percent !== null && asset.y_percent !== null;
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+const complianceStatusLabel = (status: MapAsset['map_compliance_status']) => ({
+  critical: 'Action required', warning: 'Attention needed', unknown: 'No inspection date', ok: 'No action needed',
+}[status]);
 
 export function Shopfloor({ canEdit }: { canEdit: boolean }) {
   const [query, setQuery] = useState('');
@@ -140,6 +145,7 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
     top: `calc(50% + ${pan.y}px)`,
   };
   const selectAsset = (asset: MapAsset) => { setSelectedId(asset.id); setMoving(false); };
+  const cancelPlacement = () => { setMoving(false); setSelectedId(null); setPinnedTooltipId(null); };
 
   return <section className="shopfloor" aria-label="Shopfloor asset map">
     <aside className="shopfloor-sidebar" style={{ paddingTop: '10px' }}>
@@ -181,7 +187,7 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
     </aside>
     <section className={`shopfloor-map ${placementMode ? 'is-placing' : ''}`}>
       {placementMode && <div className="shopfloor-map-caption"><span>Place {assetName(selected!)} on the map</span>
-        <button className="secondary" onClick={() => setMoving(false)}>Cancel placement</button></div>}
+        <button className="secondary" onClick={cancelPlacement}>Cancel placement</button></div>}
       <div className={`shopfloor-stage ${zoom > MIN_ZOOM ? 'is-pannable' : ''}`} ref={stage}
         onWheel={wheel} onPointerDown={pointerDown} onPointerMove={pointerMove}
         onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onClick={place}>
@@ -191,20 +197,25 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
           <img src="/Shopfloor_full_with_external.png" alt="Gartcosh shopfloor plan" draggable={false}
             onDragStart={(event) => event.preventDefault()} />
           {mapAssets.data?.items.filter(hasPosition).map((asset) => <button key={asset.id}
-            className={`shopfloor-dot ${asset.id === selectedId ? 'is-blinking' : ''}`}
+            className={`shopfloor-dot status-${asset.map_compliance_status} ${asset.id === selectedId ? 'is-blinking' : ''}`}
             style={{ left: `${asset.x_percent}%`, top: `${asset.y_percent}%` }}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => { event.stopPropagation(); selectAsset(asset); setPinnedTooltipId(asset.id); }}
             onMouseEnter={() => setHoveredId(asset.id)} onMouseLeave={() => setHoveredId(null)}
             onFocus={() => setHoveredId(asset.id)} onBlur={() => setHoveredId(null)}
-            aria-label={`Show ${assetName(asset)} on the map`} />)}
+            aria-label={`Show ${assetName(asset)}: ${complianceStatusLabel(asset.map_compliance_status)}`} />)}
           {placementMode && <div className="shopfloor-plus" aria-hidden="true">+</div>}
           {tooltip && hasPosition(tooltip) && <div className="shopfloor-tooltip"
             style={{ left: `${tooltip.x_percent}%`, top: `${tooltip.y_percent}%` }}>
             <strong>{assetName(tooltip)}</strong><span>{tooltip.description}</span>
             <span>{[tooltip.asset_group, tooltip.location_name, tooltip.grid_position].filter(Boolean).join(' · ')}</span>
+            <span>Status: {complianceStatusLabel(tooltip.map_compliance_status)}</span>
             <span>Next due: {tooltip.next_due_on ?? 'Not recorded'}</span>
           </div>}
+        </div>
+        <div className="shopfloor-legend" aria-label="Asset compliance status">
+          <span><i className="status-ok" />No action needed</span><span><i className="status-warning" />Attention needed</span>
+          <span><i className="status-critical" />Action required</span><span><i className="status-unknown" />No inspection date</span>
         </div>
         <div className="shopfloor-zoom" aria-label="Map zoom controls">
           <button type="button" className="secondary" onPointerDown={(event) => event.stopPropagation()}
