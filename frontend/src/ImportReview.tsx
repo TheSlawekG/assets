@@ -9,7 +9,7 @@ export function ImportReview() {
   const [selection, select] = useState<number | null>(null);
   const reviews = useQuery({queryKey:['import-review'],queryFn:()=>api<{items:Finding[]}>('import-review')});
   return <section className="register-card work-panel">
-    <div className="detail-head"><h2>Review imported findings</h2><a href="/">Asset register</a></div>
+    <div className="detail-head"><h2>Review imported findings</h2><a href="/?view=assets">Asset List</a></div>
     {reviews.isPending && <p role="status">Loading findings…</p>}
     {reviews.error && <p className="error">{reviews.error.message}</p>}
     {reviews.data?.items.length === 0 && <p>All imported findings have been reviewed.</p>}

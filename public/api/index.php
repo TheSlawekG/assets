@@ -17,6 +17,10 @@ function assets_employee(array $data, AssetsRepository $repo, string $idKey = 'e
 try {
     $pdo = assets_db(); $repo = new AssetsRepository($pdo); $path = trim((string) ($_GET['path'] ?? ''), '/'); $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
     $work = new WorkRepository($pdo);
+    if ($method === 'GET' && $path === 'overview') {
+        $user = assets_require_role('viewer','asset_editor','compliance_manager');
+        assets_json($work->overview($user['id'],$user['role'] === 'compliance_manager'));
+    }
     if ($method === 'POST' && preg_match('#^assets/([0-9a-f-]{36})/responsibility$#i', $path, $m)) {
         assets_require_csrf();
         $user = assets_require_role('compliance_manager');

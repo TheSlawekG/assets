@@ -57,7 +57,14 @@ final class WorkRepository
         natcasesort($owners);
         $month = assets_string($filters, 'calendar_month', 7);
         if ($month !== null && !preg_match('/^[0-9]{4}-(0[1-9]|1[0-2])$/D',$month)) throw new InvalidArgumentException('Invalid calendar month.');
-        $items = array_values(array_filter($items, static function (array $item) use ($filters, $actor, $today, $cutoff, $month): bool {
+        $from = assets_date($filters, 'from');
+        $to = assets_date($filters, 'to');
+        $dateBy = $filters['date_by'] ?? 'due';
+        if (!in_array($dateBy, ['due','booking'], true) || ($from !== null && $to !== null && $from > $to)) {
+            throw new InvalidArgumentException('Invalid work date filter.');
+        }
+        $inRange = static fn(string $date): bool => ($from === null || $date >= $from) && ($to === null || $date <= $to);
+        $items = array_values(array_filter($items, static function (array $item) use ($filters, $actor, $today, $cutoff, $month, $from, $to, $dateBy, $inRange): bool {
             $kind = $filters['kind'] ?? '';
             $area = $filters['area'] ?? '';
             $owner = $filters['owner'] ?? '';
@@ -66,8 +73,11 @@ final class WorkRepository
             if ($owner !== '' && (string)$item['owner_id'] !== ($owner === 'mine' ? $actor : $owner)) return false;
             $due = $item['due'];
             $bookingDates = array_column($item['bookings'],'booked_for');
-            $dates = $due === null ? $bookingDates : [$due,...$bookingDates];
+            $dates = $dateBy === 'booking' ? $bookingDates
+                : (($from !== null || $to !== null) ? array_filter([$due]) : array_filter([$due,...$bookingDates]));
             if ($month !== null && !array_filter($dates, static fn(string $date) => str_starts_with($date,$month.'-'))) return false;
+            if ($dateBy === 'booking' && !array_filter($bookingDates,$inRange)) return false;
+            if ($dateBy === 'due' && ($from !== null || $to !== null) && ($due === null || !$inRange($due))) return false;
             return match ($filters['scope'] ?? '') {
                 'agenda' => ($due !== null && $due <= $cutoff) || (bool)array_filter($bookingDates, static fn(string $date) => $date >= $today && $date <= $cutoff),
                 'overdue' => $due !== null && $due < $today,
@@ -75,11 +85,67 @@ final class WorkRepository
                 'no_date' => $due === null,
                 'unassigned' => $item['owner_id'] === null,
                 'unbooked' => $item['kind'] === 'inspection' && !array_filter($item['bookings'], static fn(array $b) => $b['booked_for'] >= $today),
+                'due_unbooked' => $item['kind'] === 'inspection' && $due !== null && $due >= $today && $due <= $cutoff
+                    && !array_filter($bookingDates, static fn(string $date) => $date >= $today),
                 'review' => $item['needs_review'],
+                'awaiting_review' => $item['review_requested_at'] !== null,
                 default => true,
             };
         }));
+        if ($dateBy === 'booking') {
+            foreach ($items as &$item) {
+                $item['bookings'] = array_values(array_filter($item['bookings'], static fn(array $booking): bool =>
+                    $inRange($booking['booked_for']) && ($month === null || str_starts_with($booking['booked_for'],$month.'-'))));
+            }
+            unset($item);
+        }
         return ['items'=>$items,'areas'=>array_values($areas),'owners'=>$owners,'today'=>$today,'cutoff'=>$cutoff];
+    }
+
+    public function overview(string $actor, bool $canReviewImports): array
+    {
+        $work = $this->list([], $actor);
+        $today = $work['today'];
+        $cutoff = $work['cutoff'];
+        $start = new DateTimeImmutable($today);
+        $weeks = [];
+        while ($start->format('Y-m-d') <= $cutoff) {
+            $end = min($start->modify('sunday this week')->format('Y-m-d'),$cutoff);
+            $weeks[] = ['from'=>$start->format('Y-m-d'),'to'=>$end,'inspection'=>0,'action'=>0,'booking'=>0];
+            $start = (new DateTimeImmutable($end))->modify('+1 day');
+        }
+        $count = static function (string $date, string $series) use (&$weeks): void {
+            foreach ($weeks as &$week) {
+                if ($date >= $week['from'] && $date <= $week['to']) {
+                    $week[$series]++;
+                    break;
+                }
+            }
+        };
+        $overdue = $visits = [];
+        $attention = ['due_unbooked'=>0,'unassigned'=>0,'awaiting_review'=>0];
+        foreach ($work['items'] as $item) {
+            $summary = array_intersect_key($item,array_flip(['id','asset_id','kind','title','asset','plant_number','due','owner','owner_id','provider_name']));
+            $due = $item['due'];
+            if ($due !== null) {
+                $count($due,$item['kind']);
+                if ($due < $today && count($overdue) < 5) $overdue[] = $summary;
+            }
+            $booked = false;
+            foreach ($item['bookings'] as $booking) {
+                if ($booking['booked_for'] < $today) continue;
+                $booked = true;
+                $count($booking['booked_for'],'booking');
+                $visits[] = $summary+['booking_id'=>$booking['id'],'booked_for'=>$booking['booked_for']];
+            }
+            if ($item['kind'] === 'inspection' && !$booked && $due !== null && $due >= $today && $due <= $cutoff) $attention['due_unbooked']++;
+            if ($item['owner_id'] === null) $attention['unassigned']++;
+            if ($item['review_requested_at'] !== null) $attention['awaiting_review']++;
+        }
+        usort($visits, static fn(array $a,array $b): int => [$a['booked_for'],$a['booking_id']] <=> [$b['booked_for'],$b['booking_id']]);
+        $imports = $canReviewImports ? (int)$this->pdo->query("SELECT COUNT(*) FROM workbook_import_exceptions WHERE exception_type='finding_asset_match' AND resolved_at IS NULL")->fetchColumn() : null;
+        return ['counts'=>$this->counts(),'today'=>$today,'weeks'=>$weeks,'overdue'=>$overdue,
+            'visits'=>array_slice($visits,0,5),'attention'=>$attention,'imports'=>$imports];
     }
 
     public function counts(): array

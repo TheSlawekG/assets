@@ -152,7 +152,7 @@ export function AssetWorkflow({ id, record, role, close }: { id: string; record?
     item?.focus({preventScroll:true});
   }, [asset.isSuccess, record]);
   const refresh = async () => {
-    await Promise.all(['asset','asset-audit','assets','work','dashboard','shopfloor-map-assets','shopfloor-assets'].map(key => client.invalidateQueries({queryKey:[key]})));
+    await Promise.all(['asset','asset-audit','assets','work','overview','dashboard','shopfloor-map-assets','shopfloor-assets'].map(key => client.invalidateQueries({queryKey:[key]})));
   };
   const save = async (path: string, data: object, method = 'POST') => {
     const result = await api(path, {method,body:JSON.stringify(data)});
@@ -217,7 +217,7 @@ export function AssetWorkflow({ id, record, role, close }: { id: string; record?
         {manager && <WorkForm label="Edit requirement" submit={data => save('requirements/'+row.id,data,'PATCH')}><RequirementFields row={row}/></WorkForm>}
         {canEdit && <WorkForm label="Record inspection" submit={data => save('requirements/'+row.id+'/events',data)}><CompletionFields row={row} manager={manager}/></WorkForm>}
         {manager && <WorkForm label="Add booking" submit={data => save('requirements/'+row.id+'/bookings',data)}><BookingFields requirement={row}/></WorkForm>}
-        {a.bookings.filter(b=>b.inspection_requirement_id === row.id).map(b=><div key={b.id} className="work-record">
+        {a.bookings.filter(b=>b.inspection_requirement_id === row.id).map(b=><div key={b.id} id={'booking-'+b.id} tabIndex={-1} className="work-record">
           <p>Booked {date(b.booked_for)} · {b.service_type} · {b.booking_status}</p>{b.notes && <small>{b.notes}</small>}
           {manager && <WorkForm label="Edit booking" submit={data=>save('bookings/'+b.id,data,'PATCH')}><BookingFields row={b} requirement={row}/></WorkForm>}
         </div>)}

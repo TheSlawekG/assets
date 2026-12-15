@@ -4,6 +4,7 @@ import { api } from './api';
 import './work.css';
 
 export const apiUrl = (path: string, query = '') => '/api/index.php?path=' + encodeURIComponent(path) + (query ? '&' + query : '');
+export const workUrl = (parameters: Record<string,string> = {}) => '/?' + new URLSearchParams({view:'work',...parameters});
 export const dateLabel = (date: string) => new Intl.DateTimeFormat('en-GB', {
   dateStyle: 'medium', timeZone: 'UTC',
 }).format(new Date(date + 'T12:00:00Z'));
@@ -30,9 +31,13 @@ export function UpcomingWork({ openAsset, canManage }: { openAsset: (id: string,
   const [kind, setKind] = useState(initial.get('kind') ?? '');
   const [owner, setOwner] = useState('');
   const [area, setArea] = useState('');
-  const [calendar, setCalendar] = useState(false);
+  const [calendar, setCalendar] = useState(initial.get('calendar') === '1');
   const [monthOverride, setMonth] = useState('');
-  const query = new URLSearchParams({ scope: scope === 'agenda' ? '' : scope, kind, owner, area });
+  const [from, setFrom] = useState(initial.get('from') ?? '');
+  const [to, setTo] = useState(initial.get('to') ?? '');
+  const [dateBy, setDateBy] = useState(initial.get('date_by') === 'booking' ? 'booking' : 'due');
+  const scopedAgenda = scope === 'agenda' && dateBy === 'due' && !from && !to;
+  const query = new URLSearchParams({ scope: scope === 'agenda' ? '' : scope, kind, owner, area, from, to, date_by:dateBy });
   const work = useQuery({ queryKey: ['work', query.toString()], queryFn: () => api<Work>('work?' + query) });
   const employees = useQuery({
     queryKey: ['employees'], enabled: canManage,
@@ -40,16 +45,17 @@ export function UpcomingWork({ openAsset, canManage }: { openAsset: (id: string,
   });
   const data = work.data;
   const names = new Map(employees.data?.map((employee) => [employee.employee_id, employee.display_name]));
-  const month = monthOverride || data?.today.slice(0, 7) || '';
+  const month = monthOverride || from.slice(0, 7) || data?.today.slice(0, 7) || '';
+  const withinRange = (date: string) => (!from || date >= from) && (!to || date <= to);
   const entries = data?.items.flatMap(item => [
-    ...(item.due ? [{ date: item.due, item, label: item.kind === 'inspection' ? 'Inspection due' : 'Action due', key: 'due' }] : []),
-    ...item.bookings.map(booking => ({ date: booking.booked_for, item, label: 'Booked visit', key: 'booking-' + booking.id })),
+    ...(dateBy === 'due' && item.due && withinRange(item.due) ? [{ date: item.due, item, label: item.kind === 'inspection' ? 'Inspection due' : 'Action due', key: 'due' }] : []),
+    ...(dateBy === 'booking' || (!from && !to) ? item.bookings.map(booking => ({ date: booking.booked_for, item, label: 'Booked visit', key: 'booking-' + booking.id })) : []),
   ]).sort((a,b) => a.date.localeCompare(b.date)) ?? [];
   const title = (item: Item) => [item.plant_number, item.asset].filter(Boolean).join(' · ');
   const open = (item: Item) => openAsset(item.asset_id, item.kind + '-' + item.id);
   const exportQuery = new URLSearchParams(query);
   if (calendar && month) exportQuery.set('calendar_month',month);
-  else if (scope === 'agenda') exportQuery.set('scope','agenda');
+  else if (scopedAgenda) exportQuery.set('scope','agenda');
   const renderItems = (items: Item[]) => items.length === 0 ? <p>No matching work.</p> : <ul className="work-items">
     {items.map(item => <li key={item.kind + '-' + item.id}>
       <button className="work-link" onClick={() => open(item)}>{title(item)} · {item.title}</button>
@@ -64,7 +70,7 @@ export function UpcomingWork({ openAsset, canManage }: { openAsset: (id: string,
   const days = first ? new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate() : 0;
   const groups = new Map<string, Item[]>();
   const overdue = data?.items.filter(item => item.due && item.due < data.today) ?? [];
-  if (data && scope === 'agenda') {
+  if (data && scopedAgenda) {
     for (const item of data.items) {
       if (item.due && item.due < data.today) continue;
       const dates = [item.due, ...item.bookings.map(booking => booking.booked_for)]
@@ -77,17 +83,23 @@ export function UpcomingWork({ openAsset, canManage }: { openAsset: (id: string,
     }
   }
   return <section className="register-card work-panel">
-    <div className="detail-head"><h2>Upcoming Work</h2><a href="/">Asset register</a></div>
+    <div className="detail-head"><h2>Upcoming Work</h2><a href="/?view=assets">Asset List</a></div>
     <div className="work-filters">
       <label>Show<select value={scope} onChange={e => setScope(e.target.value)}>
         <option value="agenda">Next 30 days and overdue</option><option value="">All open work</option>
         <option value="due_30">Due within 30 days</option><option value="overdue">Overdue</option>
         <option value="no_date">No date set</option><option value="unassigned">Unassigned</option>
-        <option value="unbooked">Not booked</option><option value="review">Awaiting review</option>
+        <option value="unbooked">Not booked</option><option value="due_unbooked">Due within 30 days and not booked</option>
+        <option value="review">Needs review</option><option value="awaiting_review">Actions awaiting review</option>
       </select></label>
-      <label>Work type<select value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option><option value="inspection">Inspections</option><option value="action">Corrective actions</option></select></label>
+      <label>Work type<select aria-label="Work type" value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option><option value="inspection">Inspections</option><option value="action">Corrective actions</option></select></label>
       <label>Area<select value={area} onChange={e => setArea(e.target.value)}><option value="">All areas</option>{data?.areas.map(value => <option key={value}>{value}</option>)}</select></label>
       <label>Owner<select value={owner} onChange={e => setOwner(e.target.value)}><option value="">All owners</option><option value="mine">My work</option>{Object.entries(data?.owners ?? {}).map(([id,name]) => <option key={id} value={id}>{names.get(Number(id)) ?? name}</option>)}</select></label>
+      <label>Date type<select value={dateBy} onChange={e => {setDateBy(e.target.value === 'booking' ? 'booking' : 'due');if (scope === 'agenda') setScope('');}}>
+        <option value="due">Deadlines</option><option value="booking">Booked visits</option>
+      </select></label>
+      <label>From<input type="date" value={from} onChange={e => {setFrom(e.target.value);setMonth('');if (scope === 'agenda') setScope('');}}/></label>
+      <label>To<input type="date" value={to} onChange={e => {setTo(e.target.value);if (scope === 'agenda') setScope('');}}/></label>
     </div>
     <div className="work-buttons">
       <button className="secondary" aria-pressed={!calendar} onClick={() => setCalendar(false)}>Agenda</button>
@@ -106,11 +118,14 @@ export function UpcomingWork({ openAsset, canManage }: { openAsset: (id: string,
         {Array.from({length:days}, (_,index) => {
           const date = month + '-' + String(index + 1).padStart(2,'0');
           return <div className="work-day" key={date}><time dateTime={date}>{index+1}</time>
-            {entries.filter(entry => entry.date === date).map(({item,label,key}) => <button className="work-link" key={item.kind+'-'+item.id+'-'+key} onClick={() => open(item)}>{label} · {title(item)} · {item.title}</button>)}
+            {entries.filter(entry => entry.date === date).map(({item,label,key}) => <button className="work-link" key={item.kind+'-'+item.id+'-'+key} onClick={() => key === 'due' ? open(item) : openAsset(item.asset_id,key)}>{label} · {title(item)} · {item.title}</button>)}
           </div>;
         })}
       </div>
-    </> : scope === 'agenda' ? <>
+    </> : dateBy === 'booking' ? (entries.length ? <ul className="work-items">{entries.map(({date,item,key})=><li key={key}>
+      <button className="work-link" onClick={()=>openAsset(item.asset_id,key)}>{title(item)} · {item.title}</button>
+      <small>Booked {dateLabel(date)} · {item.due ? 'Due '+dateLabel(item.due) : 'No deadline set'}</small>
+    </li>)}</ul> : <p>No matching booked visits.</p>) : scopedAgenda ? <>
       {overdue.length > 0 && <section><h3>Overdue</h3>{renderItems(overdue)}</section>}
       {[...groups].sort(([a],[b]) => a.localeCompare(b)).map(([week, items]) => <section key={week}><h3>Week of {dateLabel(week)}</h3>{renderItems(items)}</section>)}
       {overdue.length === 0 && groups.size === 0 && <p>No matching work in the next 30 days.</p>}
