@@ -1,5 +1,15 @@
 .work-panel,.work-form,.work-history{display:grid;gap:16px;min-width:0}
 .work-filters,.work-buttons{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.work-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px}
+.work-view-controls{align-items:center}
+.work-month-controls{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px}
+.work-month-controls h3{min-width:9rem;text-align:center}
+@media(max-width:1050px){
+  .work-toolbar{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:520px){
+  .work-month-controls h3{order:-1;flex-basis:100%}
+}
 .work-filters label,.work-form label{display:grid;gap:6px;font-weight:700}
 .work-filters input{min-height:48px;font:inherit;color:#102f44;background:#fff;border:1px solid #a5c0ce;border-radius:6px;padding:8px 12px}
 .work-filters select,.work-form select,.work-form input,.work-form textarea{min-width:0;min-height:48px;font:inherit;color:#102f44;background:#fff;border:1px solid #a5c0ce;border-radius:6px;padding:8px 12px}

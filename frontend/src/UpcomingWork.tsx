@@ -101,17 +101,21 @@ export function UpcomingWork({ openAsset, canManage }: { openAsset: (id: string,
       <label>From<input type="date" value={from} onChange={e => {setFrom(e.target.value);setMonth('');if (scope === 'agenda') setScope('');}}/></label>
       <label>To<input type="date" value={to} onChange={e => {setTo(e.target.value);if (scope === 'agenda') setScope('');}}/></label>
     </div>
-    <div className="work-buttons">
-      <button className="secondary" aria-pressed={!calendar} onClick={() => setCalendar(false)}>Agenda</button>
-      <button className="secondary" aria-pressed={calendar} onClick={() => setCalendar(true)}>Calendar</button>
-      {data && <a href={apiUrl('exports/work', exportQuery.toString())}>Download Excel</a>}
+    <div className="work-toolbar">
+      <div className="work-buttons work-view-controls">
+        <button className="secondary" aria-pressed={!calendar} onClick={() => setCalendar(false)}>Agenda</button>
+        <button className="secondary" aria-pressed={calendar} onClick={() => setCalendar(true)}>Calendar</button>
+        {data && <a href={apiUrl('exports/work', exportQuery.toString())}>Download Excel</a>}
+      </div>
+      {data && calendar && first && <nav className="work-month-controls" aria-label="Calendar month navigation">
+        <button className="secondary" onClick={() => setMonth(monthShift(month,-1))}>Previous month</button>
+        <h3 aria-live="polite">{new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric',timeZone:'UTC'}).format(first)}</h3>
+        <button className="secondary" onClick={() => setMonth(monthShift(month,1))}>Next month</button>
+      </nav>}
     </div>
     {work.isPending && <p role="status">Loading work…</p>}
     {work.error && <p className="error" role="alert">{work.error.message}</p>}
-    {data && (calendar && first ? <>
-      <div className="work-buttons"><button className="secondary" onClick={() => setMonth(monthShift(month,-1))}>Previous month</button>
-        <h3>{new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric',timeZone:'UTC'}).format(first)}</h3>
-        <button className="secondary" onClick={() => setMonth(monthShift(month,1))}>Next month</button></div>
+    {data && (calendar && first ?
       <div className="work-calendar">
         {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(day => <strong key={day}>{day}</strong>)}
         {Array.from({length:blankDays}, (_,index) => <span key={'blank-'+index} />)}
@@ -122,7 +126,7 @@ export function UpcomingWork({ openAsset, canManage }: { openAsset: (id: string,
           </div>;
         })}
       </div>
-    </> : dateBy === 'booking' ? (entries.length ? <ul className="work-items">{entries.map(({date,item,key})=><li key={key}>
+    : dateBy === 'booking' ? (entries.length ? <ul className="work-items">{entries.map(({date,item,key})=><li key={key}>
       <button className="work-link" onClick={()=>openAsset(item.asset_id,key)}>{title(item)} · {item.title}</button>
       <small>Booked {dateLabel(date)} · {item.due ? 'Due '+dateLabel(item.due) : 'No deadline set'}</small>
     </li>)}</ul> : <p>No matching booked visits.</p>) : scopedAgenda ? <>
