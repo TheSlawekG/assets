@@ -10,7 +10,17 @@ final class AssetsRepository
     {
         $page = max(1, (int) ($filters['page'] ?? 1)); $perPage = min(100, max(10, (int) ($filters['per_page'] ?? 25)));
         $where = ['1=1']; $params = [];
-        if (($q = trim((string) ($filters['q'] ?? ''))) !== '') { $where[] = '(a.plant_number LIKE :q OR a.old_plant_number LIKE :q OR a.serial_number LIKE :q OR a.description LIKE :q OR a.manufacturer LIKE :q)'; $params['q'] = '%' . $q . '%'; }
+        if (($q = trim((string) ($filters['q'] ?? ''))) !== '') {
+            $where[] = '(a.plant_number LIKE :plant_number_query OR a.old_plant_number LIKE :old_plant_number_query OR a.serial_number LIKE :serial_number_query OR a.description LIKE :description_query OR a.manufacturer LIKE :manufacturer_query)';
+            $like = '%' . $q . '%';
+            $params += [
+                'plant_number_query' => $like,
+                'old_plant_number_query' => $like,
+                'serial_number_query' => $like,
+                'description_query' => $like,
+                'manufacturer_query' => $like,
+            ];
+        }
         if (($group = trim((string) ($filters['group'] ?? ''))) !== '') { $where[] = 'a.asset_group=:group'; $params['group'] = $group; }
         $lifecycle = $filters['lifecycle'] ?? 'active';
         if (in_array($lifecycle, ['active', 'decommissioned'], true)) { $where[] = 'a.lifecycle_status=:lifecycle'; $params['lifecycle'] = $lifecycle; }
