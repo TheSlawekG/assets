@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/app/AssetsRepository.php';
+require_once dirname(__DIR__, 2) . '/app/WorkRepository.php';
+require_once dirname(__DIR__, 2) . '/app/ImportReview.php';
+require_once dirname(__DIR__, 2) . '/app/Spreadsheet.php';
 
 function assets_employee(array $data, AssetsRepository $repo, string $idKey = 'employee_id', string $nameKey = 'employee_name'): array
 {
@@ -13,6 +16,91 @@ function assets_employee(array $data, AssetsRepository $repo, string $idKey = 'e
 
 try {
     $pdo = assets_db(); $repo = new AssetsRepository($pdo); $path = trim((string) ($_GET['path'] ?? ''), '/'); $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+    $work = new WorkRepository($pdo);
+    if ($method === 'POST' && preg_match('#^assets/([0-9a-f-]{36})/responsibility$#i', $path, $m)) {
+        assets_require_csrf();
+        $user = assets_require_role('compliance_manager');
+        $data = assets_input();
+        if (!array_key_exists('employee_id', $data)) throw new InvalidArgumentException('Select a responsible employee or Unassigned.');
+        [$ownerId,$ownerName] = assets_employee($data,$repo);
+        $work->assignAsset($m[1],$ownerId,$ownerName,$user['id']);
+        assets_json([],204);
+    }
+    if ($method === 'POST' && preg_match('#^findings/(\d+)/(planning|progress)$#', $path, $m)) {
+        assets_require_csrf();
+        $planning = $m[2] === 'planning';
+        $user = $planning ? assets_require_role('compliance_manager') : assets_require_role('asset_editor','compliance_manager');
+        $data = assets_input();
+        $owner = $planning && array_key_exists('action_owner_employee_id',$data) ? assets_employee($data,$repo,'action_owner_employee_id') : null;
+        $work->updateFinding((int)$m[1],$data,$user['id'],$planning,$owner);
+        assets_json([],204);
+    }
+    if ($method === 'GET' && $path === 'work') {
+        $user = assets_require_role('viewer','asset_editor','compliance_manager');
+        assets_json($work->list($_GET, $user['id']));
+    }
+    if ($method === 'GET' && in_array($path, ['exports/assets','exports/work'], true)) {
+        $user = assets_require_role('viewer','asset_editor','compliance_manager');
+        if ($path === 'exports/assets') {
+            assets_spreadsheet('asset-register', [
+                'plant_number'=>'Plant number','old_plant_number'=>'Old plant number','serial_number'=>'Serial number',
+                'description'=>'Description','asset_group'=>'Group','manufacturer'=>'Manufacturer','location_name'=>'Location',
+                'sub_location'=>'Sub-location','grid_position'=>'Grid position','in_service'=>'In service',
+                'lifecycle_status'=>'Lifecycle','next_due_on'=>'Next due','responsible_employee_id'=>'Responsible employee ID',
+                'source_sheet'=>'Source sheet','source_row_number'=>'Source row',
+            ], $repo->list($_GET, true)['items']);
+        }
+        assets_spreadsheet('assets-work', [
+            'kind'=>'Work type','plant_number'=>'Plant number','asset'=>'Asset','area'=>'Location','sub_location'=>'Sub-location',
+            'title'=>'Inspection or action','due'=>'Due date','booked_for'=>'Booked dates','owner_id'=>'Owner ID',
+            'owner'=>'Owner','priority'=>'Priority','review_requested_at'=>'Review requested',
+            'source_sheet'=>'Source sheet','source_row_number'=>'Source row',
+        ], array_map(static function (array $item): array {
+            $item['booked_for'] = implode(', ', array_column($item['bookings'], 'booked_for'));
+            return $item;
+        }, $work->list($_GET, $user['id'])['items']));
+    }
+    if ($method === 'GET' && $path === 'import-review') {
+        assets_require_role('compliance_manager');
+        assets_json(['items'=>(new ImportReview($pdo))->pending()]);
+    }
+    if (preg_match('#^import-review/(\d+)$#', $path, $m)) {
+        $user = assets_require_role('compliance_manager');
+        $review = new ImportReview($pdo);
+        if ($method === 'GET') assets_json(['items'=>$review->candidates((int)$m[1], assets_string($_GET,'q',200) ?? '')]);
+        if ($method === 'POST') {
+            assets_require_csrf();
+            $data = assets_input();
+            $review->resolve((int)$m[1],assets_string($data,'asset_id',36,true),assets_string($data,'reason',1000,true),$user['id']);
+            assets_json([],204);
+        }
+    }
+    if ($method === 'POST' && preg_match('#^findings/(\d+)/review$#', $path, $m)) {
+        assets_require_csrf();
+        $user = assets_require_role('asset_editor','compliance_manager');
+        $data = assets_input();
+        $decision = assets_string($data,'decision',20,true);
+        if ($decision !== 'submit') assets_require_role('compliance_manager');
+        if (!in_array($decision,['submit','return','close'],true)) throw new InvalidArgumentException('Invalid review decision.');
+        $reason = assets_string($data,'reason',1000,$decision === 'return');
+        assets_transaction($pdo, static function () use ($pdo,$m,$user,$decision,$reason): void {
+            $get = $pdo->prepare('SELECT BIN_TO_UUID(asset_id) asset_id,status,review_requested_at FROM findings WHERE id=? FOR UPDATE');
+            $get->execute([(int)$m[1]]);
+            $before = $get->fetch();
+            if (!$before || !$before['asset_id']) throw new RuntimeException('Linked action not found.');
+            if ($before['status'] === 'closed' || ($decision === 'submit' && $before['review_requested_at'] !== null)) return;
+            if ($decision === 'return' && $before['review_requested_at'] === null) throw new InvalidArgumentException('This action is not awaiting review.');
+            $closed = $decision === 'close';
+            $requested = $decision === 'submit' ? gmdate('Y-m-d H:i:s') : null;
+            $status = $closed ? 'closed' : 'open';
+            $pdo->prepare('UPDATE findings SET review_requested_at=?,status=?,actual_completion_on=? WHERE id=?')
+                ->execute([$requested,$status,$closed ? WorkRepository::today()->format('Y-m-d') : null,(int)$m[1]]);
+            assets_audit_change($pdo,$user['id'],$decision.'_review','finding',$m[1],$before,[
+                'asset_id'=>$before['asset_id'],'status'=>$status,'review_requested_at'=>$requested,'reason'=>$reason,
+            ]);
+        });
+        assets_json([],204);
+    }
     if ($method === 'GET' && $path === 'assets') { assets_require_role('viewer','asset_editor','compliance_manager'); assets_json($repo->list($_GET)); }
     if ($method === 'GET' && preg_match('#^assets/([0-9a-f-]{36})$#i', $path, $m)) { assets_require_role('viewer','asset_editor','compliance_manager'); assets_json($repo->get($m[1])); }
     if ($method === 'GET' && $path === 'employees') { assets_require_role('asset_editor','compliance_manager'); assets_json(['employees' => $repo->employees()]); }
@@ -24,21 +112,53 @@ try {
     if (in_array($method,['PATCH','PUT'],true) && preg_match('#^assets/([0-9a-f-]{36})$#i',$path,$m)) { assets_require_csrf(); $user=assets_require_role('asset_editor','compliance_manager'); assets_json(['id'=>$repo->save(assets_input(),$user['id'],$m[1])]); }
     if ($method === 'POST' && preg_match('#^assets/([0-9a-f-]{36})/requirements$#i',$path,$m)) {
         assets_require_csrf(); $user=assets_require_role('compliance_manager'); $data=assets_input(); $type=assets_string($data,'inspection_type',128,true); $interval=isset($data['interval_months'])&&$data['interval_months']!==''?filter_var($data['interval_months'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>600]]):null; if($interval===false)throw new InvalidArgumentException('interval_months is invalid.');
-        $stmt=$pdo->prepare('INSERT INTO inspection_requirements(asset_id,inspection_type,interval_months,provider_name,last_completed_on,next_due_on,status_override) VALUES(UUID_TO_BIN(?),?,?,?,?,?,?)'); $stmt->execute([$m[1],$type,$interval,assets_string($data,'provider_name',255),assets_date($data,'last_completed_on'),assets_date($data,'next_due_on'),in_array($data['status_override']??'normal',['normal','out_of_service'],true)?$data['status_override']:'normal']); $id=(int)$pdo->lastInsertId(); assets_audit_change($pdo,$user['id'],'create','inspection_requirement',(string)$id,null,['asset_id'=>$m[1],'inspection_type'=>$type]); assets_json(['id'=>$id],201);
+        $status = $data['status_override'] ?? 'normal';
+        if (!in_array($status,['normal','out_of_service'],true)) throw new InvalidArgumentException('Invalid inspection status.');
+        $values = [$m[1],$type,$interval,assets_string($data,'provider_name',255),assets_date($data,'last_completed_on'),assets_date($data,'next_due_on'),$status];
+        $id = assets_transaction($pdo, static function () use ($pdo,$user,$values): int {
+            $pdo->prepare('INSERT INTO inspection_requirements(asset_id,inspection_type,interval_months,provider_name,last_completed_on,next_due_on,status_override) VALUES(UUID_TO_BIN(?),?,?,?,?,?,?)')->execute($values);
+            $id = (int)$pdo->lastInsertId();
+            assets_audit_change($pdo,$user['id'],'create','inspection_requirement',(string)$id,null,
+                array_combine(['asset_id','inspection_type','interval_months','provider_name','last_completed_on','next_due_on','status_override'],$values));
+            return $id;
+        });
+        assets_json(['id'=>$id],201);
     }
     if (in_array($method,['PATCH','PUT'],true) && preg_match('#^requirements/(\d+)$#',$path,$m)) {
-        assets_require_csrf(); $user=assets_require_role('compliance_manager'); $data=assets_input(); $before=$pdo->prepare('SELECT BIN_TO_UUID(asset_id) asset_id,inspection_type,interval_months,provider_name,last_completed_on,next_due_on,status_override FROM inspection_requirements WHERE id=?');$before->execute([(int)$m[1]]);$old=$before->fetch();if(!$old)throw new RuntimeException('Inspection requirement not found.');
-        $type=assets_string($data,'inspection_type',128,true);$interval=isset($data['interval_months'])&&$data['interval_months']!==''?filter_var($data['interval_months'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>600]]):null;if($interval===false)throw new InvalidArgumentException('interval_months is invalid.');$after=['asset_id'=>$old['asset_id'],'inspection_type'=>$type,'interval_months'=>$interval,'provider_name'=>assets_string($data,'provider_name',255),'last_completed_on'=>assets_date($data,'last_completed_on'),'next_due_on'=>assets_date($data,'next_due_on'),'status_override'=>in_array($data['status_override']??'normal',['normal','out_of_service'],true)?$data['status_override']:'normal'];
-        $stmt=$pdo->prepare('UPDATE inspection_requirements SET inspection_type=?,interval_months=?,provider_name=?,last_completed_on=?,next_due_on=?,status_override=? WHERE id=?');$stmt->execute([$after['inspection_type'],$after['interval_months'],$after['provider_name'],$after['last_completed_on'],$after['next_due_on'],$after['status_override'],(int)$m[1]]);assets_audit_change($pdo,$user['id'],'update','inspection_requirement',$m[1],$old,$after);assets_json(['id'=>(int)$m[1]]);
+        assets_require_csrf();
+        $user = assets_require_role('compliance_manager');
+        $data = assets_input();
+        $id = (int)$m[1];
+        assets_transaction($pdo, static function () use ($pdo,$user,$data,$id): void {
+            $get = $pdo->prepare('SELECT BIN_TO_UUID(asset_id) asset_id,inspection_type,interval_months,provider_name,last_completed_on,next_due_on,status_override FROM inspection_requirements WHERE id=? FOR UPDATE');
+            $get->execute([$id]);
+            $before = $get->fetch();
+            if (!$before) throw new RuntimeException('Inspection requirement not found.');
+            $rawInterval = $data['interval_months'] ?? '';
+            $interval = filter_var($rawInterval, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1,'max_range'=>600]]);
+            if ($interval === false && $rawInterval !== '') throw new InvalidArgumentException('Enter an interval between 1 and 600 months.');
+            $next = assets_date($data,'next_due_on');
+            $reason = assets_string($data,'override_reason',1000,$before['next_due_on'] !== $next);
+            $status = $data['status_override'] ?? 'normal';
+            if (!in_array($status,['normal','out_of_service'],true)) throw new InvalidArgumentException('Invalid inspection status.');
+            $after = ['inspection_type'=>assets_string($data,'inspection_type',128,true),'interval_months'=>$interval ?: null,
+                'provider_name'=>assets_string($data,'provider_name',255),'next_due_on'=>$next,'status_override'=>$status];
+            $pdo->prepare('UPDATE inspection_requirements SET inspection_type=?,interval_months=?,provider_name=?,next_due_on=?,status_override=? WHERE id=?')
+                ->execute([...array_values($after),$id]);
+            assets_audit_change($pdo,$user['id'],'update','inspection_requirement',(string)$id,$before,$after+[
+                'asset_id'=>$before['asset_id'],'override_reason'=>$reason,
+            ]);
+        });
+        assets_json(['id'=>$id]);
     }
     if ($method === 'POST' && preg_match('#^requirements/(\d+)/events$#',$path,$m)) {
-        assets_require_csrf();$user=assets_require_role('asset_editor','compliance_manager');$data=assets_input();$completed=assets_date($data,'completed_on',true);$outcome=assets_string($data,'outcome',64,true);$requirement=$pdo->prepare('SELECT BIN_TO_UUID(asset_id) asset_id,interval_months FROM inspection_requirements WHERE id=?');$requirement->execute([(int)$m[1]]);$requirement=$requirement->fetch();if(!$requirement)throw new RuntimeException('Inspection requirement not found.');$stmt=$pdo->prepare('INSERT INTO inspection_events(inspection_requirement_id,completed_on,outcome,report_reference,notes,completed_by) VALUES(?,?,?,?,?,?)');$stmt->execute([(int)$m[1],$completed,$outcome,assets_string($data,'report_reference',255),assets_string($data,'notes',10000),$user['id']]);$eventId=(int)$pdo->lastInsertId();$next=isset($data['next_due_on'])&&$data['next_due_on']!==''?assets_date($data,'next_due_on'):($requirement['interval_months']?(new DateTimeImmutable($completed))->modify('+'.(int)$requirement['interval_months'].' months')->format('Y-m-d'):null);$pdo->prepare('UPDATE inspection_requirements SET last_completed_on=?,next_due_on=? WHERE id=?')->execute([$completed,$next,(int)$m[1]]);assets_audit_change($pdo,$user['id'],'complete','inspection_event',(string)$eventId,null,['asset_id'=>$requirement['asset_id'],'requirement_id'=>(int)$m[1],'completed_on'=>$completed,'outcome'=>$outcome,'next_due_on'=>$next]);assets_json(['id'=>$eventId,'next_due_on'=>$next],201);
+        assets_require_csrf();
+        $user = assets_require_role('asset_editor','compliance_manager');
+        assets_json($work->complete((int)$m[1], assets_input(), $user),201);
     }
     if ($method === 'GET' && $path === 'dashboard') {
         assets_require_role('viewer','asset_editor','compliance_manager');
-        $row=$pdo->query("SELECT COUNT(*) total_assets,SUM(lifecycle_status='active') active_assets FROM assets")->fetch();
-        $row += $pdo->query("SELECT SUM(ir.next_due_on<CURDATE() AND ir.status_override='normal') overdue,SUM(ir.next_due_on BETWEEN CURDATE() AND DATE_ADD(CURDATE(),INTERVAL 30 DAY) AND ir.status_override='normal') due_30,SUM(ir.next_due_on IS NULL) no_date FROM inspection_requirements ir JOIN assets a ON a.id=ir.asset_id WHERE a.lifecycle_status='active'")->fetch();
-        $row += $pdo->query("SELECT SUM(f.status='open') open_findings,SUM(f.status='open' AND f.target_completion_on<CURDATE()) overdue_actions FROM findings f JOIN assets a ON a.id=f.asset_id WHERE a.lifecycle_status='active'")->fetch(); assets_json($row);
+        assets_json($work->counts());
     }
     if ($method === 'GET' && $path === 'import-status') {
         assets_require_role('viewer','asset_editor','compliance_manager');
@@ -50,14 +170,47 @@ try {
         assets_json($batch);
     }
     if ($method === 'POST' && preg_match('#^requirements/(\d+)/bookings$#',$path,$m)) {
-        assets_require_csrf(); $user=assets_require_role('compliance_manager'); $data=assets_input(); $date=assets_string($data,'booked_for',10,true); $type=assets_string($data,'service_type',128,true); $status=assets_string($data,'booking_status',64,true);
-        $asset=$pdo->prepare('SELECT BIN_TO_UUID(asset_id) FROM inspection_requirements WHERE id=?');$asset->execute([(int)$m[1]]);$assetId=$asset->fetchColumn();if(!$assetId)throw new RuntimeException('Inspection requirement not found.');$stmt=$pdo->prepare('INSERT INTO inspection_bookings (inspection_requirement_id,booked_for,service_type,booking_status,notes) VALUES (?,?,?,?,?)'); $stmt->execute([(int)$m[1],$date,$type,$status,assets_string($data,'notes',10000)]); $id=(int)$pdo->lastInsertId();assets_audit_change($pdo,$user['id'],'create','inspection_booking',(string)$id,null,['asset_id'=>$assetId,'booked_for'=>$date,'booking_status'=>$status]); assets_json(['id'=>$id],201);
+        assets_require_csrf();
+        $user = assets_require_role('compliance_manager');
+        assets_json(['id'=>$work->saveBooking((int)$m[1],null,assets_input(),$user['id'])],201);
     }
-    if (in_array($method,['PATCH','PUT'],true) && preg_match('#^bookings/(\d+)$#',$path,$m)) { assets_require_csrf();$user=assets_require_role('compliance_manager');$data=assets_input();$get=$pdo->prepare('SELECT ib.*,BIN_TO_UUID(ir.asset_id) asset_id FROM inspection_bookings ib JOIN inspection_requirements ir ON ir.id=ib.inspection_requirement_id WHERE ib.id=?');$get->execute([(int)$m[1]]);$before=$get->fetch();if(!$before)throw new RuntimeException('Inspection booking not found.');$after=['asset_id'=>$before['asset_id'],'booked_for'=>assets_date($data,'booked_for',true),'service_type'=>assets_string($data,'service_type',128,true),'booking_status'=>assets_string($data,'booking_status',64,true),'notes'=>assets_string($data,'notes',10000)];$pdo->prepare('UPDATE inspection_bookings SET booked_for=?,service_type=?,booking_status=?,notes=? WHERE id=?')->execute([$after['booked_for'],$after['service_type'],$after['booking_status'],$after['notes'],(int)$m[1]]);assets_audit_change($pdo,$user['id'],'update','inspection_booking',$m[1],$before,$after);assets_json(['id'=>(int)$m[1]]); }
+    if (in_array($method,['PATCH','PUT'],true) && preg_match('#^bookings/(\d+)$#',$path,$m)) {
+        assets_require_csrf();
+        $user = assets_require_role('compliance_manager');
+        assets_json(['id'=>$work->saveBooking(null,(int)$m[1],assets_input(),$user['id'])]);
+    }
     if ($method === 'POST' && preg_match('#^assets/([0-9a-f-]{36})/findings$#i',$path,$m)) {
         assets_require_csrf(); $user=assets_require_role('asset_editor','compliance_manager'); $data=assets_input(); $text=assets_string($data,'finding_text',10000,true); $type=assets_string($data,'finding_type',64,true); [$ownerId,$ownerName]=assets_employee($data,$repo,'action_owner_employee_id','action_owner_name');
-        if($user['role']!=='compliance_manager'&&$ownerId!==null)throw new RuntimeException('Only a compliance manager can assign an action owner.');$status=in_array($data['status']??'open',['open','closed'],true)?$data['status']:'open';if($user['role']!=='compliance_manager'&&$status==='closed')throw new RuntimeException('Only a compliance manager can close an action.');
-        $target=assets_date($data,'target_completion_on');$stmt=$pdo->prepare('INSERT INTO findings (asset_id,finding_type,hse_priority,finding_text,status,action_owner_name,action_owner_employee_id,target_completion_on,actual_completion_on,action_progress) VALUES (UUID_TO_BIN(?),?,?,?,?,?,?,?,?,?)'); $stmt->execute([$m[1],$type,assets_string($data,'hse_priority',64),$text,$status,$ownerName,$ownerId,$target,$status==='closed'?assets_date($data,'actual_completion_on'):null,assets_string($data,'action_progress',64)]); $id=(int)$pdo->lastInsertId();$audit=['asset_id'=>$m[1],'finding_text'=>$text,'status'=>$status,'action_owner_employee_id'=>$ownerId];assets_audit_change($pdo,$user['id'],'create','finding',(string)$id,null,$audit);if($ownerId!==null)assets_enqueue_notification($pdo,'action_assigned',$ownerId,['asset_id'=>$m[1],'asset_description'=>$repo->get($m[1])['description'],'item_id'=>$id,'action_text'=>$text,'due_date'=>$target]); assets_json(['id'=>$id],201);
+        if ($user['role'] !== 'compliance_manager' && $ownerId !== null) throw new RuntimeException('You are not authorised to assign an action owner.');
+        $status = $data['status'] ?? 'open';
+        if (!in_array($status,['open','closed'],true)) throw new InvalidArgumentException('Invalid action status.');
+        if ($user['role'] !== 'compliance_manager' && $status === 'closed') throw new RuntimeException('You are not authorised to close an action.');
+        $assetId = $m[1];
+        $target = assets_date($data,'target_completion_on');
+        $eventId = assets_string($data,'inspection_event_id',20);
+        if ($eventId !== null && !ctype_digit($eventId)) throw new InvalidArgumentException('Invalid inspection event.');
+        $id = assets_transaction($pdo, static function () use ($pdo,$user,$data,$assetId,$target,$eventId,$ownerId,$ownerName,$text,$type,$status): int {
+            $get = $pdo->prepare('SELECT description FROM assets WHERE id=UUID_TO_BIN(?)');
+            $get->execute([$assetId]);
+            $description = $get->fetchColumn();
+            if ($description === false) throw new RuntimeException('Asset not found.');
+            if ($eventId !== null) {
+                $check = $pdo->prepare('SELECT 1 FROM inspection_events e JOIN inspection_requirements r ON r.id=e.inspection_requirement_id WHERE e.id=? AND r.asset_id=UUID_TO_BIN(?)');
+                $check->execute([$eventId,$assetId]);
+                if (!$check->fetchColumn()) throw new InvalidArgumentException('Inspection event does not belong to this asset.');
+            }
+            $pdo->prepare('INSERT INTO findings(asset_id,inspection_event_id,finding_type,hse_priority,finding_text,status,action_owner_name,action_owner_employee_id,target_completion_on,actual_completion_on,action_progress) VALUES(UUID_TO_BIN(?),?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$assetId,$eventId,$type,assets_string($data,'hse_priority',64),$text,$status,$ownerName,$ownerId,$target,
+                    $status === 'closed' ? assets_date($data,'actual_completion_on') : null,assets_string($data,'action_progress',64)]);
+            $id = (int)$pdo->lastInsertId();
+            assets_audit_change($pdo,$user['id'],'create','finding',(string)$id,null,['asset_id'=>$assetId,'finding_text'=>$text,
+                'status'=>$status,'action_owner_employee_id'=>$ownerId,'target_completion_on'=>$target,'inspection_event_id'=>$eventId]);
+            if ($ownerId !== null && $status === 'open') assets_enqueue_notification($pdo,'action_assigned',$ownerId,[
+                'asset_id'=>$assetId,'asset_description'=>$description,'item_id'=>$id,'action_text'=>$text,'due_date'=>$target,
+            ]);
+            return $id;
+        });
+        assets_json(['id'=>$id],201);
     }
     if (in_array($method,['PATCH','PUT'],true) && preg_match('#^findings/(\d+)$#',$path,$m)) {
         assets_require_csrf();$user=assets_require_role('asset_editor','compliance_manager');$data=assets_input();$statement=$pdo->prepare('SELECT id,BIN_TO_UUID(asset_id) asset_id,finding_type,hse_priority,finding_text,status,action_owner_name,action_owner_employee_id,target_completion_on,actual_completion_on,action_progress,engineer_notes,she_notes FROM findings WHERE id=?');$statement->execute([(int)$m[1]]);$before=$statement->fetch();if(!$before)throw new RuntimeException('Corrective action not found.');
@@ -72,12 +225,28 @@ try {
         $eventId=isset($_POST['inspection_event_id'])&&$_POST['inspection_event_id']!==''?filter_var($_POST['inspection_event_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):null;$findingId=isset($_POST['finding_id'])&&$_POST['finding_id']!==''?filter_var($_POST['finding_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):null;if($eventId===false||$findingId===false)throw new InvalidArgumentException('Invalid evidence relation.');
         if($eventId!==null){$check=$pdo->prepare('SELECT 1 FROM inspection_events ie JOIN inspection_requirements ir ON ir.id=ie.inspection_requirement_id WHERE ie.id=? AND ir.asset_id=UUID_TO_BIN(?)');$check->execute([$eventId,$m[1]]);if(!$check->fetchColumn())throw new InvalidArgumentException('Inspection event does not belong to this asset.');}if($findingId!==null){$check=$pdo->prepare('SELECT 1 FROM findings WHERE id=? AND asset_id=UUID_TO_BIN(?)');$check->execute([$findingId,$m[1]]);if(!$check->fetchColumn())throw new InvalidArgumentException('Corrective action does not belong to this asset.');}
         $dir=(string)assets_env('UPLOAD_DIR',dirname(__DIR__,2).'/storage/uploads'); if(!is_dir($dir) && !mkdir($dir,0750,true)) throw new RuntimeException('Document storage is unavailable.'); $id=assets_uuid(); $target=$dir.'/'.$id; if(!move_uploaded_file((string)$file['tmp_name'],$target)) throw new RuntimeException('Document storage failed.'); chmod($target,0640);
-        $name=basename((string)$file['name']);$stmt=$pdo->prepare('INSERT INTO documents(id,asset_id,inspection_event_id,finding_id,original_filename,storage_filename,content_type,byte_size,uploaded_by) VALUES(UUID_TO_BIN(?),UUID_TO_BIN(?),?,?,?,?,?,?,?)');$stmt->execute([$id,$m[1],$eventId,$findingId,$name,$id,$type,(int)$file['size'],$user['id']]);assets_audit($pdo,$user['id'],'upload','document',$id,['asset_id'=>$m[1],'inspection_event_id'=>$eventId,'finding_id'=>$findingId,'filename'=>$name]);assets_json(['id'=>$id],201);
+        $name = basename((string)$file['name']);
+        try {
+            assets_transaction($pdo, static function () use ($pdo,$id,$m,$eventId,$findingId,$name,$type,$file,$user): void {
+                $pdo->prepare('INSERT INTO documents(id,asset_id,inspection_event_id,finding_id,original_filename,storage_filename,content_type,byte_size,uploaded_by) VALUES(UUID_TO_BIN(?),UUID_TO_BIN(?),?,?,?,?,?,?,?)')
+                    ->execute([$id,$m[1],$eventId,$findingId,$name,$id,$type,(int)$file['size'],$user['id']]);
+                assets_audit($pdo,$user['id'],'upload','document',$id,['asset_id'=>$m[1],'inspection_event_id'=>$eventId,'finding_id'=>$findingId,'filename'=>$name]);
+            });
+        } catch (Throwable $error) {
+            unlink($target);
+            throw $error;
+        }
+        assets_json(['id'=>$id],201);
     }
     if ($method === 'GET' && preg_match('#^documents/([0-9a-f-]{36})/download$#i',$path,$m)) {
         $user=assets_require_role('viewer','asset_editor','compliance_manager'); $stmt=$pdo->prepare('SELECT BIN_TO_UUID(asset_id) asset_id,original_filename,storage_filename,content_type FROM documents WHERE id=UUID_TO_BIN(?)');$stmt->execute([$m[1]]);$doc=$stmt->fetch();if(!$doc)throw new RuntimeException('Document not found.');assets_audit($pdo,$user['id'],'download','document',$m[1],['asset_id'=>$doc['asset_id']]);$file=rtrim((string)assets_env('UPLOAD_DIR',dirname(__DIR__,2).'/storage/uploads'),'/').'/'.$doc['storage_filename'];if(!is_file($file))throw new RuntimeException('Document storage is unavailable.');header('Content-Type: '.$doc['content_type']);header('Content-Disposition: attachment; filename="'.str_replace('"','',basename($doc['original_filename'])).'"');header('X-Content-Type-Options: nosniff');header('Content-Length: '.filesize($file));readfile($file);exit;
     }
     assets_json(['error'=>'Not found.'],404);
 } catch (InvalidArgumentException $e) { assets_json(['error'=>$e->getMessage()],422); }
+catch (PDOException $e) {
+    error_log('Assets database error: '.$e->getMessage());
+    if (($e->errorInfo[1] ?? null) === 1062) assets_json(['error'=>'A record with those details already exists.'],409);
+    assets_json(['error'=>'The database could not complete the request.'],500);
+}
 catch (RuntimeException $e) { assets_json(['error'=>$e->getMessage()],str_contains($e->getMessage(),'authorised')||str_contains($e->getMessage(),'Authentication')?403:404); }
 catch (Throwable $e) { error_log('Assets API error: '.$e->getMessage()); assets_json(['error'=>'An unexpected server error occurred.'],500); }

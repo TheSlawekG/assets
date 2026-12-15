@@ -16,3 +16,5 @@ For reminders, MasterData provides the `assets_compliance_email` policy, the pro
 - Install the reviewed `/usr/local/sbin/assets-migrate` helper. It must back up the Assets database, verify the supplied migration hash, record applied migrations, and run only the explicitly supplied additive migration.
 - Initialise `/var/lib/assets-deploy/deployed-commit` after the first reviewed deployment.
 - Run `sudo bash /var/www/assets/scripts/install-notification-timer.sh` after the reminder policy and endpoint are live.
+
+During a controlled rollout, create `storage/notifications.paused` before deploying. The hourly timer still triggers, and the worker exits before queuing or sending. Run `php scripts/deliver-notifications.php --dry-run` with access to the protected application configuration to preview scheduled work and count queued deliveries. A single live test can be sent with `--probe-employee=ID` after confirming the selected employee is active, has a company mailbox, and is the agreed recipient. Remove the pause file after the preview and delivery checks pass.

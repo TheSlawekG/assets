@@ -1,6 +1,7 @@
 .env
 storage/uploads/
 storage/imports/
+storage/notifications.paused
 public/assets/app.js
 public/assets/app.css
 public/assets/assets/

@@ -1,12 +1,13 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/Auth.php';
 
 final class AssetsRepository
 {
     public function __construct(private PDO $pdo) {}
 
-    public function list(array $filters): array
+    public function list(array $filters, bool $export = false): array
     {
         $page = max(1, (int) ($filters['page'] ?? 1)); $perPage = min(100, max(10, (int) ($filters['per_page'] ?? 25)));
         $where = ['1=1']; $params = [];
@@ -41,8 +42,16 @@ final class AssetsRepository
         $sortColumns = ['plant_number' => 'COALESCE(a.plant_number,a.old_plant_number)', 'description' => 'a.description', 'asset_group' => 'a.asset_group', 'location' => 'a.location_name', 'next_due_on' => 'next_due_on', 'compliance' => 'overdue_count'];
         $sortColumn = $sortColumns[$sort] ?? $sortColumns['description'];
         $direction = strtolower((string) ($filters['direction'] ?? 'asc')) === 'desc' ? 'DESC' : 'ASC';
-        $sql = "SELECT BIN_TO_UUID(a.id) id,a.plant_number,a.old_plant_number,a.serial_number,a.asset_group,a.description,a.manufacturer,a.lifecycle_status,a.in_service,a.location_name,a.sub_location,a.grid_position, MIN(ir.next_due_on) AS next_due_on, SUM(ir.next_due_on < CURDATE() AND ir.status_override='normal') AS overdue_count FROM assets a LEFT JOIN inspection_requirements ir ON ir.asset_id=a.id WHERE $sqlWhere GROUP BY a.id ORDER BY $sortColumn $direction,a.id LIMIT :limit OFFSET :offset";
-        $stmt = $this->pdo->prepare($sql); foreach ($params as $key => $value) $stmt->bindValue(':'.$key, $value); $stmt->bindValue(':limit', $perPage, PDO::PARAM_INT); $stmt->bindValue(':offset', ($page - 1) * $perPage, PDO::PARAM_INT); $stmt->execute();
+        $extra = $export ? 'a.source_sheet,a.source_row_number,a.responsible_employee_id,' : '';
+        $paging = $export ? '' : ' LIMIT :limit OFFSET :offset';
+        $sql = "SELECT BIN_TO_UUID(a.id) id,a.plant_number,a.old_plant_number,a.serial_number,a.asset_group,a.description,a.manufacturer,a.lifecycle_status,a.in_service,a.location_name,a.sub_location,a.grid_position,$extra MIN(ir.next_due_on) AS next_due_on, SUM(ir.next_due_on < CURDATE() AND ir.status_override='normal') AS overdue_count FROM assets a LEFT JOIN inspection_requirements ir ON ir.asset_id=a.id WHERE $sqlWhere GROUP BY a.id ORDER BY $sortColumn $direction,a.id$paging";
+        $stmt = $this->pdo->prepare($sql);
+        foreach ($params as $key => $value) $stmt->bindValue(':'.$key, $value);
+        if (!$export) {
+            $stmt->bindValue(':limit', $perPage, PDO::PARAM_INT);
+            $stmt->bindValue(':offset', ($page - 1) * $perPage, PDO::PARAM_INT);
+        }
+        $stmt->execute();
         return ['items' => $stmt->fetchAll(), 'page' => $page, 'per_page' => $perPage, 'total' => (int) $count->fetchColumn()];
     }
 
@@ -55,8 +64,8 @@ final class AssetsRepository
             'requirements' => 'SELECT id,inspection_type,interval_months,provider_name,last_completed_on,next_due_on,status_override FROM inspection_requirements WHERE asset_id=UUID_TO_BIN(?) ORDER BY next_due_on IS NULL,next_due_on',
             'events' => 'SELECT ie.id,ie.inspection_requirement_id,ir.inspection_type,ie.completed_on,ie.outcome,ie.report_reference,ie.notes,ie.completed_by,ie.created_at FROM inspection_events ie JOIN inspection_requirements ir ON ir.id=ie.inspection_requirement_id WHERE ir.asset_id=UUID_TO_BIN(?) ORDER BY ie.completed_on DESC,ie.id DESC',
             'bookings' => 'SELECT ib.id,ib.inspection_requirement_id,ir.inspection_type,ib.booked_for,ib.service_type,ib.booking_status,ib.notes FROM inspection_bookings ib JOIN inspection_requirements ir ON ir.id=ib.inspection_requirement_id WHERE ir.asset_id=UUID_TO_BIN(?) ORDER BY ib.booked_for DESC,ib.id DESC',
-            'findings' => 'SELECT id,legacy_defect_id,finding_type,hse_priority,finding_text,status,action_owner_name,action_owner_employee_id,target_completion_on,actual_completion_on,action_progress,engineer_notes,she_notes FROM findings WHERE asset_id=UUID_TO_BIN(?) ORDER BY status,target_completion_on',
-            'documents' => 'SELECT BIN_TO_UUID(id) id,original_filename,content_type,byte_size,created_at FROM documents WHERE asset_id=UUID_TO_BIN(?) ORDER BY created_at DESC'
+            'findings' => 'SELECT id,inspection_event_id,review_requested_at,legacy_defect_id,finding_type,hse_priority,finding_text,status,action_owner_name,action_owner_employee_id,target_completion_on,actual_completion_on,action_progress,engineer_notes,she_notes FROM findings WHERE asset_id=UUID_TO_BIN(?) ORDER BY status,target_completion_on',
+            'documents' => 'SELECT BIN_TO_UUID(id) id,inspection_event_id,finding_id,original_filename,content_type,byte_size,created_at FROM documents WHERE asset_id=UUID_TO_BIN(?) ORDER BY created_at DESC'
         ] as $key => $sql) { $stmt = $this->pdo->prepare($sql); $stmt->execute([$id]); $result[$key] = $stmt->fetchAll(); }
         return $result;
     }
@@ -64,8 +73,12 @@ final class AssetsRepository
     public function audit(string $assetId, array $filters = []): array
     {
         assets_uuid_bin($assetId);
-        $where = ['(entity_type="asset" AND entity_id=:asset_id) OR (details IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(details,"$.asset_id"))=:asset_id)'];
-        $params = ['asset_id' => $assetId];
+        $where = ["(entity_type IN ('asset','shopfloor_position') AND entity_id=:entity_asset)
+            OR JSON_UNQUOTE(JSON_EXTRACT(details,'$.asset_id'))=:detail_asset
+            OR JSON_UNQUOTE(JSON_EXTRACT(details,'$.before.asset_id'))=:before_asset
+            OR JSON_UNQUOTE(JSON_EXTRACT(details,'$.after.asset_id'))=:after_asset"];
+        $assetId = strtolower($assetId);
+        $params = array_fill_keys(['entity_asset', 'detail_asset', 'before_asset', 'after_asset'], $assetId);
         if (($actor = trim((string)($filters['actor'] ?? ''))) !== '') { $where[] = 'actor_id=:actor'; $params['actor'] = $actor; }
         if (($action = trim((string)($filters['action'] ?? ''))) !== '') { $where[] = 'action=:action'; $params['action'] = $action; }
         if (($from = trim((string)($filters['from'] ?? ''))) !== '') { $where[] = 'created_at>=:from'; $params['from'] = $from.' 00:00:00'; }
@@ -143,9 +156,32 @@ final class AssetsRepository
         if ($values['masterdata_machine_id'] === false) throw new InvalidArgumentException('masterdata_machine_id is invalid.');
         $values['responsible_employee_id'] = isset($input['responsible_employee_id']) && $input['responsible_employee_id'] !== '' ? filter_var($input['responsible_employee_id'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]) : null;
         if ($values['responsible_employee_id'] === false) throw new InvalidArgumentException('responsible_employee_id is invalid.');
-        if ($values['responsible_employee_id'] !== null && !in_array($values['responsible_employee_id'], array_column($this->employees(), 'employee_id'), true)) throw new InvalidArgumentException('Select an active MasterData employee.');
-        if ($id === null) { $id = assets_uuid(); $columns = array_keys($values); $stmt = $this->pdo->prepare('INSERT INTO assets (id,'.implode(',',$columns).',created_by) VALUES (UUID_TO_BIN(:id),'.implode(',',array_map(fn($x)=>':'.$x,$columns)).',:actor)'); $stmt->execute(['id'=>$id,'actor'=>$actor] + $values); assets_audit_change($this->pdo,$actor,'create','asset',$id,null,$values); if($values['responsible_employee_id']!==null)assets_enqueue_notification($this->pdo,'asset_assigned',$values['responsible_employee_id'],['asset_id'=>$id,'asset_description'=>$description,'item_id'=>$id]); }
-        else { $before=$this->get($id); $set = implode(',',array_map(fn($x)=>"$x=:$x", array_keys($values))); $stmt=$this->pdo->prepare("UPDATE assets SET $set WHERE id=UUID_TO_BIN(:id)"); $stmt->execute(['id'=>$id]+$values); assets_audit_change($this->pdo,$actor,'update','asset',$id,array_intersect_key($before,$values),$values); if($values['responsible_employee_id']!==null&&(int)$before['responsible_employee_id']!==$values['responsible_employee_id'])assets_enqueue_notification($this->pdo,'asset_assigned',$values['responsible_employee_id'],['asset_id'=>$id,'asset_description'=>$description,'item_id'=>$id]); }
-        return $id;
+        if ($values['responsible_employee_id'] !== null) {
+            $names = array_column($this->employees(),'display_name','employee_id');
+            $values['owner_name'] = $names[$values['responsible_employee_id']] ?? throw new InvalidArgumentException('Select an active MasterData employee.');
+        }
+        return assets_transaction($this->pdo, function () use ($id,$actor,$values,$description): string {
+            $before = null;
+            if ($id === null) {
+                $id = assets_uuid();
+                $columns = array_keys($values);
+                $stmt = $this->pdo->prepare('INSERT INTO assets (id,'.implode(',',$columns).',created_by) VALUES (UUID_TO_BIN(:id),'.implode(',',array_map(fn($key)=>':'.$key,$columns)).',:actor)');
+                $stmt->execute(['id'=>$id,'actor'=>$actor]+$values);
+            } else {
+                assets_uuid_bin($id);
+                $get = $this->pdo->prepare('SELECT '.implode(',',array_keys($values)).' FROM assets WHERE id=UUID_TO_BIN(?) FOR UPDATE');
+                $get->execute([$id]);
+                $before = $get->fetch();
+                if (!$before) throw new RuntimeException('Asset not found.');
+                $set = implode(',',array_map(fn($key)=>"$key=:$key",array_keys($values)));
+                $this->pdo->prepare("UPDATE assets SET $set WHERE id=UUID_TO_BIN(:id)")->execute(['id'=>$id]+$values);
+            }
+            assets_audit_change($this->pdo,$actor,$before === null?'create':'update','asset',$id,$before,$values);
+            $owner = $values['responsible_employee_id'];
+            if ($owner !== null && $owner !== (int)($before['responsible_employee_id'] ?? 0)) {
+                assets_enqueue_notification($this->pdo,'asset_assigned',$owner,['asset_id'=>$id,'asset_description'=>$description,'item_id'=>$id]);
+            }
+            return $id;
+        });
     }
 }

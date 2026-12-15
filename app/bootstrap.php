@@ -73,6 +73,19 @@ function assets_audit_change(PDO $pdo, string $actor, string $action, string $ty
     assets_audit($pdo, $actor, $action, $type, $id, array_filter(['before' => $before, 'after' => $after], static fn ($value) => $value !== null));
 }
 
+function assets_transaction(PDO $pdo, callable $operation): mixed
+{
+    $pdo->beginTransaction();
+    try {
+        $result = $operation();
+        $pdo->commit();
+        return $result;
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $error;
+    }
+}
+
 function assets_enqueue_notification(PDO $pdo, string $event, ?int $recipientEmployeeId, array $payload): void
 {
     $key = hash('sha256', $event.'|'.($payload['asset_id'] ?? '').'|'.($payload['item_id'] ?? '').'|'.microtime(true));
@@ -92,8 +105,9 @@ function assets_date(array $input, string $key, bool $required = false): ?string
 function assets_json(mixed $data, int $status = 200): never
 {
     http_response_code($status);
-    header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
+    if ($status === 204) exit;
+    header('Content-Type: application/json; charset=utf-8');
     echo json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     exit;
 }

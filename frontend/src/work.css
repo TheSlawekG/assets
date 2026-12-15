@@ -1,0 +1,29 @@
+.work-panel,.work-form,.work-history{display:grid;gap:16px;min-width:0}
+.work-filters,.work-buttons{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.work-filters label,.work-form label{display:grid;gap:6px;font-weight:700}
+.work-filters select,.work-form select,.work-form input,.work-form textarea{min-width:0;min-height:48px;font:inherit;color:#102f44;background:#fff;border:1px solid #a5c0ce;border-radius:6px;padding:8px 12px}
+.work-items{list-style:none;margin:0;padding:0}
+.work-items li,.work-record{padding:12px 0;border-bottom:1px solid #d7e5eb;overflow-wrap:anywhere}
+.work-items small,.work-record small{display:block;margin-top:4px;color:#526d7c}
+.work-link{display:block;text-align:left;white-space:normal;background:transparent;border:0;color:#006c90;padding:4px 0;min-height:44px}
+.work-link:hover{text-decoration:underline}
+.work-calendar{display:grid;grid-template-columns:repeat(7,minmax(90px,1fr));overflow:auto}
+.work-calendar strong,.work-day{padding:8px;border:1px solid #d7e5eb}
+.work-day{min-height:80px;overflow-wrap:anywhere}
+.work-day .work-link{font-size:.82rem}
+.work-form details,.work-record details{margin-top:8px}
+.work-form .actions{justify-content:start;flex-wrap:wrap}
+.work-form textarea{min-height:90px}
+.work-history pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.work-history h4{margin:0 0 8px}
+.work-history .upload{max-width:100%;margin-top:8px}
+.work-history .upload input{display:initial;min-height:44px;max-width:100%;color:inherit}
+.work-history .upload{width:fit-content;background:#e7f1f5}
+.work-buttons [aria-pressed="true"]{border-color:#008ab2;background:#cceef7}
+.work-form form,.detail .work-form form{width:100%;max-height:none;box-shadow:none;padding:14px;overflow:visible}
+.detail:has(.work-history){grid-template-columns:minmax(0,1fr)}
+@media print{
+  body:has(.work-history) .topbar,body:has(.work-history) main > :not(.modal),.detail button,.work-history form,.work-history details,.work-history input,.work-history .upload{display:none}
+  body:has(.work-history) .modal{position:static;display:block;background:white;padding:0}
+  body:has(.work-history) .detail{width:100%;max-height:none;overflow:visible;box-shadow:none;border:0}
+}
