@@ -3,4 +3,6 @@
 .workflow-row + .workflow-row{grid-template-columns:minmax(210px,1fr) 160px auto}@media(max-width:850px){.workflow-row + .workflow-row{grid-template-columns:1fr 1fr}}@media(max-width:520px){.workflow-row + .workflow-row{grid-template-columns:1fr}}
 .infinite-sentinel{min-height:56px;display:flex;align-items:center;justify-content:center;color:#526d7c;font-size:.9rem}
 
-.modal .asset-group-select{min-height:48px;border:1px solid #a5c0ce;border-radius:6px;padding:10px 12px;background:#fff;color:inherit;width:100%}
+.add-asset-form select{min-height:48px;border:1px solid #a5c0ce;border-radius:6px;padding:10px 12px;background:#fff;color:inherit;width:100%}
+.add-asset-form .service-checkbox{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+.service-checkbox input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:#00a5d2}

@@ -60,14 +60,14 @@ function App() {
     {assets.isError ? <p className="error">{assets.error.message}</p> : <><section className="table-wrap"><table><thead><tr><SortHeader label="Plant no." field="plant_number" sort={sort} direction={direction} onSort={changeSort}/><SortHeader label="Description" field="description" sort={sort} direction={direction} onSort={changeSort}/><SortHeader label="Group" field="asset_group" sort={sort} direction={direction} onSort={changeSort}/><SortHeader label="Location" field="location" sort={sort} direction={direction} onSort={changeSort}/><SortHeader label="Next due" field="next_due_on" sort={sort} direction={direction} onSort={changeSort}/><SortHeader label="Compliance" field="compliance" sort={sort} direction={direction} onSort={changeSort}/><th scope="col">Service status</th></tr></thead><tbody>{assetItems.map(asset=><tr key={asset.id} className="clickable" onClick={()=>setSelected(asset.id)}><td>{asset.plant_number || asset.old_plant_number || '—'}</td><td><strong>{asset.description}</strong><small>{asset.serial_number || ''}</small></td><td>{asset.asset_group || '—'}</td><td>{[asset.location_name,asset.sub_location,asset.grid_position].filter(Boolean).join(' · ') || '—'}</td><td>{asset.next_due_on || 'Not recorded'}</td><td>{Number(asset.overdue_count || 0)>0 ? <span className="pill danger">Overdue</span> : asset.next_due_on ? <span className="pill ok">Tracked</span> : <span className="pill">No date</span>}</td><td>{asset.lifecycle_status === 'decommissioned' ? <span className="pill">Decommissioned</span> : asset.in_service ? <span className="pill ok">Active</span> : <span className="pill">Inactive</span>}</td></tr>)}</tbody></table></section><div className="infinite-sentinel" ref={loadMore} aria-live="polite">{assets.isFetchingNextPage ? 'Loading more assets…' : assets.hasNextPage ? 'Scroll to load more assets' : totalAssets ? `All ${totalAssets.toLocaleString()} assets loaded` : ''}</div></>}
     </section>
     {showForm && <div className="modal" role="dialog" aria-modal="true" aria-label="Add asset">
-      <form onSubmit={form.handleSubmit(data=>create.mutate(data))}>
+      <form className="add-asset-form" onSubmit={form.handleSubmit(data=>create.mutate(data))}>
         <h2>Add asset</h2>
         <label>Description *<input {...form.register('description',{required:true,maxLength:500})}/></label>
         <label>Plant number<input {...form.register('plant_number')}/></label>
         <label>Serial number<input {...form.register('serial_number')}/></label>
         <label>
           <span id="asset-group-label">Group</span>
-          <select className="asset-group-select" aria-labelledby="asset-group-label" {...form.register('asset_group')} disabled={!groups.isSuccess}>
+          <select aria-labelledby="asset-group-label" {...form.register('asset_group')} disabled={!groups.isSuccess}>
             <option value="">{groups.isPending ? 'Loading groups…' : groups.isError ? 'Groups unavailable' : 'No group'}</option>
             {groups.data?.map(group => <option key={group} value={group}>{group}</option>)}
           </select>
@@ -80,11 +80,17 @@ function App() {
         <label>Location<input {...form.register('location_name')}/></label>
         <label>Sub-location<input {...form.register('sub_location')}/></label>
         <label>Owner<input {...form.register('owner_name')} maxLength={255}/></label>
-        <label>Responsible person<select {...form.register('responsible_employee_id')}>
-          <option value="">Unassigned</option>
-          {employees.data?.map(employee=><option key={employee.employee_id} value={employee.employee_id}>{employee.display_name}</option>)}
-        </select></label>
-        <label><input type="checkbox" {...form.register('in_service')}/> In service</label>
+        <label>
+          <span id="asset-responsible-person-label">Responsible person</span>
+          <select aria-labelledby="asset-responsible-person-label" {...form.register('responsible_employee_id')}>
+            <option value="">Unassigned</option>
+            {employees.data?.map(employee=><option key={employee.employee_id} value={employee.employee_id}>{employee.display_name}</option>)}
+          </select>
+        </label>
+        <label className="service-checkbox">
+          <input type="checkbox" {...form.register('in_service')}/>
+          <span>In service</span>
+        </label>
         {create.error && <p className="error">{create.error.message}</p>}
         <div className="actions">
           <button type="button" className="secondary" onClick={()=>setShowForm(false)}>Cancel</button>
