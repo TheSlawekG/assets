@@ -29,7 +29,7 @@ const number = (value: Count | undefined) => value == null ? '—' : Number(valu
 export function Overview({ openAsset, group, groupFilter }: AssetGroupProps & { openAsset: (id: string, record: string) => void }) {
   const groupQuery = new URLSearchParams(assetGroupParams(group)).toString();
   const overview = useQuery({queryKey:['overview',groupQuery],queryFn:()=>api<OverviewData>('overview?' + groupQuery)});
-  const filteredWorkUrl = (parameters: Record<string,string>) => workUrl({...parameters,...assetGroupParams(group)});
+  const filteredWorkUrl = (parameters: Record<string,string>) => workUrl({calendar:'0',...parameters,...assetGroupParams(group)});
   const data = overview.data;
   const metricLinks = [
     { label:'Active assets', note:'Assets in the live register.', value:data?.counts.active_assets, href:withAssetGroup('/?view=assets',group), tone:'' },

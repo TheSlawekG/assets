@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
-import { assetGroupParams, withAssetGroup, type AssetGroupProps } from './AssetGroupFilter';
+import { assetGroupParams, type AssetGroupProps } from './AssetGroupFilter';
 import './work.css';
 
 export const apiUrl = (path: string, query = '') => '/api/index.php?path=' + encodeURIComponent(path) + (query ? '&' + query : '');
@@ -32,7 +32,7 @@ export function UpcomingWork({ openAsset, canManage, group, groupFilter }: Asset
   const [kind, setKind] = useState(initial.get('kind') ?? '');
   const [owner, setOwner] = useState('');
   const [area, setArea] = useState('');
-  const [calendar, setCalendar] = useState(initial.get('calendar') === '1');
+  const [calendar, setCalendar] = useState(initial.get('calendar') !== '0');
   const [monthOverride, setMonth] = useState('');
   const [from, setFrom] = useState(initial.get('from') ?? '');
   const [to, setTo] = useState(initial.get('to') ?? '');
@@ -54,9 +54,6 @@ export function UpcomingWork({ openAsset, canManage, group, groupFilter }: Asset
   ]).sort((a,b) => a.date.localeCompare(b.date)) ?? [];
   const title = (item: Item) => [item.plant_number, item.asset].filter(Boolean).join(' · ');
   const open = (item: Item) => openAsset(item.asset_id, item.kind + '-' + item.id);
-  const exportQuery = new URLSearchParams(query);
-  if (calendar && month) exportQuery.set('calendar_month',month);
-  else if (scopedAgenda) exportQuery.set('scope','agenda');
   const renderItems = (items: Item[]) => items.length === 0 ? <p>No matching work.</p> : <ul className="work-items">
     {items.map(item => <li key={item.kind + '-' + item.id}>
       <button className="work-link" onClick={() => open(item)}>{title(item)} · {item.title}</button>
@@ -84,7 +81,7 @@ export function UpcomingWork({ openAsset, canManage, group, groupFilter }: Asset
     }
   }
   return <section className="register-card work-panel">
-    <div className="detail-head"><h2>Upcoming Work</h2><a href={withAssetGroup('/?view=assets',group)}>Asset List</a></div>
+    <h2>Upcoming Work</h2>
     <div className="work-filters">
       {groupFilter}
       <label>Show<select value={scope} onChange={e => setScope(e.target.value)}>
@@ -107,7 +104,6 @@ export function UpcomingWork({ openAsset, canManage, group, groupFilter }: Asset
       <div className="work-buttons work-view-controls">
         <button className="secondary" aria-pressed={!calendar} onClick={() => setCalendar(false)}>Agenda</button>
         <button className="secondary" aria-pressed={calendar} onClick={() => setCalendar(true)}>Calendar</button>
-        {data && <a href={apiUrl('exports/work', exportQuery.toString())}>Download Excel</a>}
       </div>
       {data && calendar && first && <nav className="work-month-controls" aria-label="Calendar month navigation">
         <button className="secondary" onClick={() => setMonth(monthShift(month,-1))}>Previous month</button>
