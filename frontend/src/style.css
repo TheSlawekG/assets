@@ -14,8 +14,9 @@
 .controls:has(.asset-group-filter){display:flex;flex-wrap:wrap;align-items:end;max-width:1100px}
 .controls:has(.asset-group-filter)>input{flex:1 1 180px;width:auto}
 .controls .asset-group-filter,.work-filters .asset-group-filter,.overview-toolbar .asset-group-filter{width:min(220px,100%)}
-.overview-toolbar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.overview-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}
 .overview-toolbar .overview-title{margin:0}
+.overview-toolbar .asset-group-filter label>span{display:none}
 .shopfloor-sidebar>.asset-group-filter{margin-bottom:12px}
 @media(max-width:700px){
   .controls:has(.asset-group-filter){display:grid}
