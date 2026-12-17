@@ -42,7 +42,7 @@ final class AssetsRepository
         $sortColumns = ['plant_number' => 'COALESCE(a.plant_number,a.old_plant_number)', 'description' => 'a.description', 'asset_group' => 'a.asset_group', 'location' => 'a.location_name', 'next_due_on' => 'next_due_on', 'compliance' => 'overdue_count'];
         $sortColumn = $sortColumns[$sort] ?? $sortColumns['description'];
         $direction = strtolower((string) ($filters['direction'] ?? 'asc')) === 'desc' ? 'DESC' : 'ASC';
-        $extra = $export ? 'a.source_sheet,a.source_row_number,a.responsible_employee_id,' : '';
+        $extra = $export ? 'a.source_sheet,a.source_row_number,a.owner_name,a.responsible_employee_id,a.responsible_person_name,' : '';
         $paging = $export ? '' : ' LIMIT :limit OFFSET :offset';
         $sql = "SELECT BIN_TO_UUID(a.id) id,a.plant_number,a.old_plant_number,a.serial_number,a.asset_group,a.description,a.manufacturer,a.lifecycle_status,a.in_service,a.location_name,a.sub_location,a.grid_position,$extra MIN(ir.next_due_on) AS next_due_on, SUM(ir.next_due_on < CURDATE() AND ir.status_override='normal') AS overdue_count FROM assets a LEFT JOIN inspection_requirements ir ON ir.asset_id=a.id WHERE $sqlWhere GROUP BY a.id ORDER BY $sortColumn $direction,a.id$paging";
         $stmt = $this->pdo->prepare($sql);
@@ -57,7 +57,7 @@ final class AssetsRepository
 
     public function get(string $id): array
     {
-        $asset = $this->pdo->prepare('SELECT BIN_TO_UUID(id) id,legacy_register_record_id,old_plant_number,plant_number,serial_number,asset_group,description,manufacturer,year_manufactured,in_service,lifecycle_status,BIN_TO_UUID(parent_asset_id) parent_asset_id,masterdata_machine_id,location_name,sub_location,grid_position,owner_name,responsible_employee_id,policy_number,notes,comments,source_sheet,source_row_number,created_at,updated_at FROM assets WHERE id=UUID_TO_BIN(?)');
+        $asset = $this->pdo->prepare('SELECT BIN_TO_UUID(id) id,legacy_register_record_id,old_plant_number,plant_number,serial_number,asset_group,description,manufacturer,year_manufactured,in_service,lifecycle_status,BIN_TO_UUID(parent_asset_id) parent_asset_id,masterdata_machine_id,location_name,sub_location,grid_position,owner_name,responsible_employee_id,responsible_person_name,policy_number,notes,comments,source_sheet,source_row_number,created_at,updated_at FROM assets WHERE id=UUID_TO_BIN(?)');
         $asset->execute([$id]); $result = $asset->fetch(); if (!$result) throw new RuntimeException('Asset not found.');
         foreach ([
             'properties' => 'SELECT property_key,property_value FROM asset_properties WHERE asset_id=UUID_TO_BIN(?) ORDER BY property_key',
@@ -158,7 +158,17 @@ final class AssetsRepository
         if ($values['responsible_employee_id'] === false) throw new InvalidArgumentException('responsible_employee_id is invalid.');
         if ($values['responsible_employee_id'] !== null) {
             $names = array_column($this->employees(),'display_name','employee_id');
-            $values['owner_name'] = $names[$values['responsible_employee_id']] ?? throw new InvalidArgumentException('Select an active MasterData employee.');
+            $values['responsible_person_name'] = $names[$values['responsible_employee_id']] ?? throw new InvalidArgumentException('Select an active MasterData employee.');
+        } else {
+            $values['responsible_person_name'] = null;
+        }
+        if ($id !== null) {
+            foreach (['owner_name','lifecycle_status','in_service'] as $field) {
+                if (!array_key_exists($field,$input)) unset($values[$field]);
+            }
+            if (!array_key_exists('responsible_employee_id',$input)) {
+                unset($values['responsible_employee_id'],$values['responsible_person_name']);
+            }
         }
         return assets_transaction($this->pdo, function () use ($id,$actor,$values,$description): string {
             $before = null;
@@ -173,11 +183,14 @@ final class AssetsRepository
                 $get->execute([$id]);
                 $before = $get->fetch();
                 if (!$before) throw new RuntimeException('Asset not found.');
+                if (isset($values['in_service']) && $values['in_service'] !== (int)$before['in_service']) {
+                    throw new InvalidArgumentException('Use the service status control to change whether an asset is in service.');
+                }
                 $set = implode(',',array_map(fn($key)=>"$key=:$key",array_keys($values)));
                 $this->pdo->prepare("UPDATE assets SET $set WHERE id=UUID_TO_BIN(:id)")->execute(['id'=>$id]+$values);
             }
             assets_audit_change($this->pdo,$actor,$before === null?'create':'update','asset',$id,$before,$values);
-            $owner = $values['responsible_employee_id'];
+            $owner = $values['responsible_employee_id'] ?? null;
             if ($owner !== null && $owner !== (int)($before['responsible_employee_id'] ?? 0)) {
                 assets_enqueue_notification($this->pdo,'asset_assigned',$owner,['asset_id'=>$id,'asset_description'=>$description,'item_id'=>$id]);
             }

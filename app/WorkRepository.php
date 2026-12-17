@@ -17,7 +17,7 @@ final class WorkRepository
             a.description asset, a.location_name area, a.sub_location';
         $items = $this->pdo->query("SELECT * FROM (
             SELECT 'inspection' kind, r.id, $common, r.source_sheet, r.source_row_number, r.inspection_type title,
-                r.next_due_on due, a.responsible_employee_id owner_id, a.owner_name owner,
+                r.next_due_on due, a.responsible_employee_id owner_id, a.responsible_person_name owner,
                 NULL priority, NULL review_requested_at, r.interval_months, r.provider_name,
                 r.last_completed_on, r.status_override,
                 (SELECT e.outcome FROM inspection_events e WHERE e.inspection_requirement_id=r.id ORDER BY e.completed_on DESC,e.id DESC LIMIT 1) latest_outcome
@@ -169,20 +169,36 @@ final class WorkRepository
         return $month->format('Y-m-').sprintf('%02d', min((int)$date->format('j'), (int)$month->format('t')));
     }
 
-    public function assignAsset(string $asset, ?int $ownerId, ?string $ownerName, string $actor): void
+    public function assignAsset(string $asset, ?int $employeeId, ?string $personName, string $actor): void
     {
         assets_uuid_bin($asset);
-        assets_transaction($this->pdo, function () use ($asset,$ownerId,$ownerName,$actor): void {
-            $get = $this->pdo->prepare('SELECT description,responsible_employee_id,owner_name FROM assets WHERE id=UUID_TO_BIN(?) FOR UPDATE');
+        assets_transaction($this->pdo, function () use ($asset,$employeeId,$personName,$actor): void {
+            $get = $this->pdo->prepare('SELECT description,responsible_employee_id,responsible_person_name FROM assets WHERE id=UUID_TO_BIN(?) FOR UPDATE');
             $get->execute([$asset]);
             $before = $get->fetch();
             if (!$before) throw new RuntimeException('Asset not found.');
-            if ((string)$before['responsible_employee_id'] === (string)$ownerId && $before['owner_name'] === $ownerName) return;
-            $this->pdo->prepare('UPDATE assets SET responsible_employee_id=?,owner_name=? WHERE id=UUID_TO_BIN(?)')->execute([$ownerId,$ownerName,$asset]);
-            assets_audit_change($this->pdo,$actor,'assign','asset',$asset,$before,['responsible_employee_id'=>$ownerId,'owner_name'=>$ownerName]);
-            if ($ownerId !== null && (int)$before['responsible_employee_id'] !== $ownerId) {
-                assets_enqueue_notification($this->pdo,'asset_assigned',$ownerId,['asset_id'=>$asset,'asset_description'=>$before['description'],'item_id'=>$asset]);
+            if ((string)$before['responsible_employee_id'] === (string)$employeeId && $before['responsible_person_name'] === $personName) return;
+            $this->pdo->prepare('UPDATE assets SET responsible_employee_id=?,responsible_person_name=? WHERE id=UUID_TO_BIN(?)')->execute([$employeeId,$personName,$asset]);
+            assets_audit_change($this->pdo,$actor,'assign','asset',$asset,$before,['responsible_employee_id'=>$employeeId,'responsible_person_name'=>$personName]);
+            if ($employeeId !== null && (int)$before['responsible_employee_id'] !== $employeeId) {
+                assets_enqueue_notification($this->pdo,'asset_assigned',$employeeId,['asset_id'=>$asset,'asset_description'=>$before['description'],'item_id'=>$asset]);
             }
+        });
+    }
+
+    public function setInService(string $asset, bool $inService, string $reason, string $actor): void
+    {
+        assets_uuid_bin($asset);
+        assets_transaction($this->pdo, function () use ($asset,$inService,$reason,$actor): void {
+            $get = $this->pdo->prepare('SELECT in_service,lifecycle_status FROM assets WHERE id=UUID_TO_BIN(?) FOR UPDATE');
+            $get->execute([$asset]);
+            $before = $get->fetch();
+            if (!$before) throw new RuntimeException('Asset not found.');
+            if ($before['lifecycle_status'] !== 'active') throw new InvalidArgumentException('Service status can only be set for assets in the live register.');
+            if ((bool)$before['in_service'] === $inService) return;
+            $this->pdo->prepare('UPDATE assets SET in_service=? WHERE id=UUID_TO_BIN(?)')->execute([(int)$inService,$asset]);
+            assets_audit_change($this->pdo,$actor,'change_service_status','asset',$asset,
+                ['in_service'=>(bool)$before['in_service']],['in_service'=>$inService,'reason'=>$reason]);
         });
     }
 

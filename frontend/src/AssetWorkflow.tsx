@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 import { apiUrl, dateLabel } from './UpcomingWork';
 
@@ -22,7 +22,8 @@ type Evidence = { id: string; original_filename: string; inspection_event_id: nu
 type Asset = {
   description: string; plant_number: string | null; old_plant_number: string | null; serial_number: string | null;
   asset_group: string | null; location_name: string | null; sub_location: string | null; grid_position: string | null;
-  manufacturer: string | null; lifecycle_status: string; owner_name: string | null; responsible_employee_id: number | null;
+  manufacturer: string | null; lifecycle_status: string; in_service: number; owner_name: string | null;
+  responsible_employee_id: number | null; responsible_person_name: string | null;
   requirements: Requirement[]; events: Inspection[]; findings: Finding[]; bookings: Booking[]; documents: Evidence[];
 };
 type Employee = { employee_id: number; display_name: string };
@@ -160,6 +161,8 @@ export function AssetWorkflow({ id, record, role, close }: { id: string; record?
   const manager = role === 'compliance_manager';
   const client = useQueryClient();
   const [uploadMessage, setUploadMessage] = useState('');
+  const [serviceChange, setServiceChange] = useState<boolean | null>(null);
+  const [serviceReason, setServiceReason] = useState('');
   const asset = useQuery({queryKey:['asset',id],queryFn:()=>api<Asset>('assets/'+id)});
   const audit = useQuery({
     queryKey:['asset-audit',id], enabled:manager,
@@ -184,6 +187,10 @@ export function AssetWorkflow({ id, record, role, close }: { id: string; record?
     await refresh();
     return result;
   };
+  const changeService = useMutation({
+    mutationFn: (inService: boolean) => save('assets/'+id+'/service-status',{in_service:inService,reason:serviceReason}),
+    onSuccess: () => setServiceChange(null),
+  });
   const recordInspection = async (requirement: number, fields: Fields, file?: File) => {
     const path = 'requirements/'+requirement+'/events';
     if (!file) return save(path,fields);
@@ -227,19 +234,48 @@ export function AssetWorkflow({ id, record, role, close }: { id: string; record?
     </>;
   };
   const a = asset.data;
+  const registered = a?.lifecycle_status === 'active';
+  const inService = Boolean(a?.in_service);
+  const serviceLabel = registered ? (inService ? 'Active' : 'Inactive') : 'Decommissioned';
+  const person = a && (employees.data?.find(e=>e.employee_id === a.responsible_employee_id)?.display_name
+    ?? a.responsible_person_name ?? (a.responsible_employee_id ? 'Employee '+a.responsible_employee_id : 'Unassigned'));
   return <div className="modal" role="dialog" aria-modal="true" aria-label="Asset details" onKeyDown={event => {
     if (event.key === 'Escape') close();
   }}><section className="detail" ref={dialog}>
-    <div className="detail-head"><div><h2>{a?.description ?? 'Asset details'}</h2>
-      {a && <p>{[a.plant_number || a.old_plant_number,a.asset_group].filter(Boolean).join(' · ')}</p>}</div>
-      <div className="work-buttons">{a && <button className="secondary" onClick={() => window.print()}>Print history</button>}<button className="secondary" onClick={close}>Close</button></div>
+    <div className="detail-head"><div><h2>{a ? [a.plant_number || a.old_plant_number,a.description].filter(Boolean).join(' · ') : 'Asset details'}</h2>
+      {a?.asset_group && <p>{a.asset_group}</p>}</div>
+      <div className="work-buttons">
+        {a && <button className="secondary" onClick={() => window.print()}>Print history</button>}
+        {a && (manager && registered ? <button className="secondary" aria-expanded={serviceChange !== null}
+          onClick={()=>{
+            changeService.reset();
+            setServiceReason('');
+            setServiceChange(serviceChange === null ? !inService : null);
+          }} disabled={changeService.isPending}>Service status: {serviceLabel}</button>
+          : <span className={'pill'+(registered && inService ? ' ok' : '')}>{serviceLabel}</span>)}
+        <button className="secondary" onClick={close}>Close</button>
+      </div>
     </div>
     {asset.isPending && <p role="status">Loading asset…</p>}
     {asset.error && <p className="error">{asset.error.message}</p>}
     {a && <div className="work-history work-form">
+      {serviceChange !== null && <form onSubmit={event=>{
+        event.preventDefault();
+        if (!changeService.isPending && serviceReason.trim()) changeService.mutate(serviceChange);
+      }}>
+        <h3>Mark asset {serviceChange ? 'Active' : 'Inactive'}</h3>
+        <label>Reason<textarea required value={serviceReason} maxLength={1000} onChange={e=>setServiceReason(e.target.value)}/></label>
+        {changeService.error && <p className="error" role="alert">{changeService.error.message}</p>}
+        <div className="actions">
+          <button className="secondary" type="button" disabled={changeService.isPending} onClick={()=>setServiceChange(null)}>Cancel status change</button>
+          <button disabled={!serviceReason.trim() || changeService.isPending}>Confirm status change</button>
+        </div>
+      </form>}
       <dl><dt>Serial number</dt><dd>{a.serial_number ?? '—'}</dd><dt>Location</dt><dd>{[a.location_name,a.sub_location,a.grid_position].filter(Boolean).join(' · ') || '—'}</dd>
         <dt>Manufacturer</dt><dd>{a.manufacturer ?? '—'}</dd><dt>Lifecycle</dt><dd>{a.lifecycle_status}</dd>
-        <dt>Responsible person</dt><dd>{employees.data?.find(e=>e.employee_id === a.responsible_employee_id)?.display_name ?? a.owner_name ?? (a.responsible_employee_id ? 'Employee '+a.responsible_employee_id : 'Unassigned')}</dd></dl>
+        <dt>Service status</dt><dd>{serviceLabel}</dd>
+        <dt>Owner</dt><dd>{a.owner_name || 'Not recorded'}</dd>
+        <dt>Responsible person</dt><dd>{person}{!a.responsible_employee_id && a.responsible_person_name && ' (Not linked)'}</dd></dl>
       {manager && <WorkForm label="Change responsible person" submit={data => save('assets/'+id+'/responsibility',data)}>
         <Owner employees={employees.data} current={a.responsible_employee_id} name="employee_id"/>
       </WorkForm>}

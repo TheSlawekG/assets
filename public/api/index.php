@@ -18,6 +18,15 @@ function assets_employee(array $data, AssetsRepository $repo, string $idKey = 'e
 try {
     $pdo = assets_db(); $repo = new AssetsRepository($pdo); $path = trim((string) ($_GET['path'] ?? ''), '/'); $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
     $work = new WorkRepository($pdo);
+    if ($method === 'POST' && preg_match('#^assets/([0-9a-f-]{36})/service-status$#i',$path,$m)) {
+        assets_require_csrf();
+        $user = assets_require_role('compliance_manager');
+        $data = assets_input();
+        $status = $data['in_service'] ?? null;
+        if (!is_bool($status)) throw new InvalidArgumentException('Select Active or Inactive.');
+        $work->setInService($m[1],$status,assets_string($data,'reason',1000,true),$user['id']);
+        assets_json([],204);
+    }
     if ($method === 'GET' && $path === 'overview') {
         $user = assets_require_role('viewer','asset_editor','compliance_manager');
         assets_json($work->overview($user['id'],$user['role'] === 'compliance_manager'));
@@ -52,6 +61,7 @@ try {
                 'description'=>'Description','asset_group'=>'Group','manufacturer'=>'Manufacturer','location_name'=>'Location',
                 'sub_location'=>'Sub-location','grid_position'=>'Grid position','in_service'=>'In service',
                 'lifecycle_status'=>'Lifecycle','next_due_on'=>'Next due','responsible_employee_id'=>'Responsible employee ID',
+                'owner_name'=>'Owner','responsible_person_name'=>'Responsible person',
                 'source_sheet'=>'Source sheet','source_row_number'=>'Source row',
             ], $repo->list($_GET, true)['items']);
         }

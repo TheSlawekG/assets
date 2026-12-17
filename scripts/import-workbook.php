@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/app/bootstrap.php';
 
-const IMPORTER_VERSION = '2.0';
+const IMPORTER_VERSION = '2.1';
 const OPERATIONAL_SHEETS = ['Live Asset list' => 1, 'Decommissioned' => 5, 'F Gas Register' => 1, 'Hoses' => 1, 'Inspection Defects' => 1];
 const INSPECTIONS = [
     'Lifting' => ['Lifting', 'Lifting Last Inspec', 'Lifting Next Inspec'],
@@ -134,7 +134,7 @@ try {
     $pdo->prepare('INSERT INTO workbook_import_batches(id,source_filename,source_sha256,importer_version,manifest,applied_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP())')->execute([$batchId, $summary['source_filename'], $summary['source_sha256'], IMPORTER_VERSION, '{}']);
     $raw = $pdo->prepare('INSERT INTO workbook_import_source_rows(batch_id,source_sheet,source_row_number,headers,cells) VALUES(?,?,?,?,?)');
     foreach ($sheets as $sheet => $records) foreach ($records as $record) $raw->execute([$batchId, $sheet, $record['row'], json_encode($record['headers'], JSON_THROW_ON_ERROR), json_encode($record['cells'], JSON_THROW_ON_ERROR)]);
-    $insert = $pdo->prepare('INSERT INTO assets(id,legacy_register_record_id,old_plant_number,plant_number,serial_number,asset_group,description,manufacturer,year_manufactured,in_service,lifecycle_status,location_name,sub_location,grid_position,owner_name,policy_number,notes,comments,source_sheet,source_row_number,created_by) VALUES(UUID_TO_BIN(:id),:legacy,:old,:plant,:serial,:group,:description,:manufacturer,:year,:service,:lifecycle,:location,:sub,:grid,:owner,:policy,:notes,:comments,:sheet,:row,"workbook-import")');
+    $insert = $pdo->prepare('INSERT INTO assets(id,legacy_register_record_id,old_plant_number,plant_number,serial_number,asset_group,description,manufacturer,year_manufactured,in_service,lifecycle_status,location_name,sub_location,grid_position,owner_name,responsible_person_name,policy_number,notes,comments,source_sheet,source_row_number,created_by) VALUES(UUID_TO_BIN(:id),:legacy,:old,:plant,:serial,:group,:description,:manufacturer,:year,:service,:lifecycle,:location,:sub,:grid,:owner,:responsible,:policy,:notes,:comments,:sheet,:row,"workbook-import")');
     $property = $pdo->prepare('INSERT INTO asset_properties(asset_id,property_key,property_value) VALUES(UUID_TO_BIN(?),?,?) ON DUPLICATE KEY UPDATE property_value=VALUES(property_value)');
     $requirement = $pdo->prepare('INSERT INTO inspection_requirements(asset_id,inspection_type,provider_name,last_completed_on,next_due_on,source_sheet,source_row_number) VALUES(UUID_TO_BIN(?),?,?,?,?,?,?) ON DUPLICATE KEY UPDATE provider_name=VALUES(provider_name),last_completed_on=VALUES(last_completed_on),next_due_on=VALUES(next_due_on)');
     $requirementId = $pdo->prepare('SELECT id FROM inspection_requirements WHERE asset_id=UUID_TO_BIN(?) AND inspection_type=?');
@@ -146,7 +146,7 @@ try {
     };
     $addAsset = function (array $record, string $sheet, string $lifecycle = 'active') use (&$summary, &$byExact, &$byPlant, $insert, $property, $ensureRequirement, $booking): string {
         $row = $record['data']; $id = assets_uuid(); $plant = cell_value($row, 'Plant Number', 'Machine No'); $serial = cell_value($row, 'Serial Number'); $year = cell_value($row, 'Year'); $provider = cell_value($row, 'Service/Maintenance Provider');
-        $insert->execute(['id'=>$id, 'legacy'=>cell_value($row, 'Register Record ID'), 'old'=>cell_value($row, 'Old Plant No.'), 'plant'=>$plant, 'serial'=>$serial, 'group'=>cell_value($row, 'Group') ?? ($sheet === 'Hoses' ? 'Hose' : null), 'description'=>cell_value($row, 'Plant Description', 'Machine/System') ?? 'Unspecified asset', 'manufacturer'=>cell_value($row, 'Manufacturer'), 'year'=>is_numeric($year) ? (int) $year : null, 'service'=>strtolower((string) cell_value($row, 'Machine in Service')) === 'no' ? 0 : 1, 'lifecycle'=>$lifecycle, 'location'=>cell_value($row, 'Location'), 'sub'=>cell_value($row, 'Sub Location'), 'grid'=>cell_value($row, 'Grid Position'), 'owner'=>cell_value($row, 'Owner', 'Responsible Person'), 'policy'=>cell_value($row, 'Policy Number'), 'notes'=>cell_value($row, 'Notes'), 'comments'=>cell_value($row, 'Comments'), 'sheet'=>$sheet, 'row'=>$record['row']]);
+        $insert->execute(['id'=>$id, 'legacy'=>cell_value($row, 'Register Record ID'), 'old'=>cell_value($row, 'Old Plant No.'), 'plant'=>$plant, 'serial'=>$serial, 'group'=>cell_value($row, 'Group') ?? ($sheet === 'Hoses' ? 'Hose' : null), 'description'=>cell_value($row, 'Plant Description', 'Machine/System') ?? 'Unspecified asset', 'manufacturer'=>cell_value($row, 'Manufacturer'), 'year'=>is_numeric($year) ? (int) $year : null, 'service'=>strtolower((string) cell_value($row, 'Machine in Service')) === 'no' ? 0 : 1, 'lifecycle'=>$lifecycle, 'location'=>cell_value($row, 'Location'), 'sub'=>cell_value($row, 'Sub Location'), 'grid'=>cell_value($row, 'Grid Position'), 'owner'=>cell_value($row, 'Owner'), 'responsible'=>cell_value($row, 'Responsible Person'), 'policy'=>cell_value($row, 'Policy Number'), 'notes'=>cell_value($row, 'Notes'), 'comments'=>cell_value($row, 'Comments'), 'sheet'=>$sheet, 'row'=>$record['row']]);
         $summary['assets_created']++;
         foreach ($row as $column => $value) if (trim((string) $value) !== '') $property->execute([$id, property_key($sheet, $column), trim((string) $value)]);
         if ($sheet === 'Live Asset list') {
