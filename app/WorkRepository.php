@@ -250,7 +250,7 @@ final class WorkRepository
         });
     }
 
-    public function complete(int $id, array $input, array $actor): array
+    public function complete(int $id, array $input, array $actor, ?DocumentUpload $upload = null): array
     {
         $date = assets_date($input, 'completed_on', true);
         $outcome = assets_string($input, 'outcome', 64, true);
@@ -263,7 +263,7 @@ final class WorkRepository
         if ($override !== null && ($actor['role'] !== 'compliance_manager' || !$reason || $override <= $date || $outcome === 'Fail')) {
             throw new InvalidArgumentException('A manager must provide a reason and a valid next due date for a successful inspection.');
         }
-        return assets_transaction($this->pdo, function () use ($id,$actor,$date,$outcome,$report,$notes,$override,$reason): array {
+        return assets_transaction($this->pdo, function () use ($id,$actor,$date,$outcome,$report,$notes,$override,$reason,$upload): array {
             $get = $this->pdo->prepare('SELECT BIN_TO_UUID(asset_id) asset_id,interval_months,last_completed_on,next_due_on FROM inspection_requirements WHERE id=? FOR UPDATE');
             $get->execute([$id]);
             $before = $get->fetch();
@@ -273,6 +273,7 @@ final class WorkRepository
             $repeat->execute([$id,$date,$outcome,$report,$notes,$actor['id']]);
             $event = $repeat->fetchColumn();
             if ($event && ($override === null || $override === $before['next_due_on'])) {
+                $upload?->save($this->pdo,$before['asset_id'],$actor['id'],(int)$event,deduplicate:true);
                 return ['id'=>(int)$event,'next_due_on'=>$before['next_due_on'],'needs_review'=>$outcome === 'Fail' || !$before['interval_months']];
             }
             $historical = $before['last_completed_on'] !== null && $date < $before['last_completed_on'];
@@ -290,6 +291,7 @@ final class WorkRepository
                 'asset_id'=>$before['asset_id'],'requirement_id'=>$id,'completed_on'=>$date,'next_due_on'=>$next,
                 'outcome'=>$outcome,'report_reference'=>$report,'override_reason'=>$reason,
             ]);
+            $upload?->save($this->pdo,$before['asset_id'],$actor['id'],$event);
             return ['id'=>$event,'next_due_on'=>$next,'needs_review'=>$outcome === 'Fail' || !$before['interval_months']];
         });
     }

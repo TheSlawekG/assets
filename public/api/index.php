@@ -4,6 +4,7 @@ require_once dirname(__DIR__, 2) . '/app/AssetsRepository.php';
 require_once dirname(__DIR__, 2) . '/app/WorkRepository.php';
 require_once dirname(__DIR__, 2) . '/app/ImportReview.php';
 require_once dirname(__DIR__, 2) . '/app/Spreadsheet.php';
+require_once dirname(__DIR__, 2) . '/app/DocumentUpload.php';
 
 function assets_employee(array $data, AssetsRepository $repo, string $idKey = 'employee_id', string $nameKey = 'employee_name'): array
 {
@@ -158,7 +159,17 @@ try {
     if ($method === 'POST' && preg_match('#^requirements/(\d+)/events$#',$path,$m)) {
         assets_require_csrf();
         $user = assets_require_role('asset_editor','compliance_manager');
-        assets_json($work->complete((int)$m[1], assets_input(), $user),201);
+        $multipart = str_starts_with(strtolower($_SERVER['CONTENT_TYPE'] ?? ''),'multipart/form-data');
+        if ($multipart && $_POST === [] && $_FILES === []) throw new InvalidArgumentException('The upload request is empty or exceeds the permitted size.');
+        $file = $multipart ? ($_FILES['file'] ?? null) : null;
+        $upload = $file !== null && ($file['error'] ?? null) !== UPLOAD_ERR_NO_FILE ? new DocumentUpload($file) : null;
+        try {
+            $result = $work->complete((int)$m[1], $multipart ? $_POST : assets_input(), $user, $upload);
+        } catch (Throwable $error) {
+            $upload?->discard();
+            throw $error;
+        }
+        assets_json($result,201);
     }
     if ($method === 'GET' && $path === 'dashboard') {
         assets_require_role('viewer','asset_editor','compliance_manager');
@@ -222,22 +233,28 @@ try {
         [$ownerId,$ownerName]=assets_employee($data,$repo,'action_owner_employee_id','action_owner_name');$status=in_array($data['status']??'open',['open','closed'],true)?$data['status']:'open';$after=['asset_id'=>$before['asset_id'],'finding_type'=>assets_string($data,'finding_type',64,true),'hse_priority'=>assets_string($data,'hse_priority',64),'finding_text'=>assets_string($data,'finding_text',10000,true),'status'=>$status,'action_owner_name'=>$ownerName,'action_owner_employee_id'=>$ownerId,'target_completion_on'=>assets_date($data,'target_completion_on'),'actual_completion_on'=>$status==='closed'?(assets_date($data,'actual_completion_on')??(new DateTimeImmutable('today',new DateTimeZone('Europe/London')))->format('Y-m-d')):null,'action_progress'=>assets_string($data,'action_progress',64),'engineer_notes'=>assets_string($data,'engineer_notes',10000),'she_notes'=>assets_string($data,'she_notes',10000)];$pdo->prepare('UPDATE findings SET finding_type=?,hse_priority=?,finding_text=?,status=?,action_owner_name=?,action_owner_employee_id=?,target_completion_on=?,actual_completion_on=?,action_progress=?,engineer_notes=?,she_notes=? WHERE id=?')->execute([$after['finding_type'],$after['hse_priority'],$after['finding_text'],$after['status'],$after['action_owner_name'],$after['action_owner_employee_id'],$after['target_completion_on'],$after['actual_completion_on'],$after['action_progress'],$after['engineer_notes'],$after['she_notes'],(int)$m[1]]);assets_audit_change($pdo,$user['id'],$status==='closed'?'close':'update','finding',$m[1],$before,$after);if($ownerId!==null&&(int)$before['action_owner_employee_id']!==$ownerId)assets_enqueue_notification($pdo,'action_assigned',$ownerId,['asset_id'=>$before['asset_id'],'asset_description'=>$repo->get($before['asset_id'])['description'],'item_id'=>(int)$m[1],'action_text'=>$after['finding_text'],'due_date'=>$after['target_completion_on']]);assets_json(['id'=>(int)$m[1]]);
     }
     if ($method === 'POST' && preg_match('#^assets/([0-9a-f-]{36})/documents$#i',$path,$m)) {
-        assets_require_csrf(); $user=assets_require_role('asset_editor','compliance_manager'); $file=$_FILES['file']??null;
-        if (!is_array($file) || ($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK || !is_uploaded_file((string)$file['tmp_name'])) throw new InvalidArgumentException('A valid upload is required.');
-        $limit=(int)assets_env('MAX_UPLOAD_BYTES','10485760'); if ((int)$file['size']<1 || (int)$file['size']>$limit) throw new InvalidArgumentException('The file exceeds the permitted size.');
-        $type=(new finfo(FILEINFO_MIME_TYPE))->file((string)$file['tmp_name']); $allowed=['application/pdf','image/jpeg','image/png']; if(!in_array($type,$allowed,true)) throw new InvalidArgumentException('Only PDF, JPEG and PNG documents are permitted.');
-        $eventId=isset($_POST['inspection_event_id'])&&$_POST['inspection_event_id']!==''?filter_var($_POST['inspection_event_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):null;$findingId=isset($_POST['finding_id'])&&$_POST['finding_id']!==''?filter_var($_POST['finding_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):null;if($eventId===false||$findingId===false)throw new InvalidArgumentException('Invalid evidence relation.');
-        if($eventId!==null){$check=$pdo->prepare('SELECT 1 FROM inspection_events ie JOIN inspection_requirements ir ON ir.id=ie.inspection_requirement_id WHERE ie.id=? AND ir.asset_id=UUID_TO_BIN(?)');$check->execute([$eventId,$m[1]]);if(!$check->fetchColumn())throw new InvalidArgumentException('Inspection event does not belong to this asset.');}if($findingId!==null){$check=$pdo->prepare('SELECT 1 FROM findings WHERE id=? AND asset_id=UUID_TO_BIN(?)');$check->execute([$findingId,$m[1]]);if(!$check->fetchColumn())throw new InvalidArgumentException('Corrective action does not belong to this asset.');}
-        $dir=(string)assets_env('UPLOAD_DIR',dirname(__DIR__,2).'/storage/uploads'); if(!is_dir($dir) && !mkdir($dir,0750,true)) throw new RuntimeException('Document storage is unavailable.'); $id=assets_uuid(); $target=$dir.'/'.$id; if(!move_uploaded_file((string)$file['tmp_name'],$target)) throw new RuntimeException('Document storage failed.'); chmod($target,0640);
-        $name = basename((string)$file['name']);
+        assets_require_csrf();
+        $user = assets_require_role('asset_editor','compliance_manager');
+        $upload = new DocumentUpload($_FILES['file'] ?? null);
+        $assetId = $m[1];
+        $eventId = ($_POST['inspection_event_id'] ?? '') === '' ? null : filter_var($_POST['inspection_event_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $findingId = ($_POST['finding_id'] ?? '') === '' ? null : filter_var($_POST['finding_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if ($eventId === false || $findingId === false) throw new InvalidArgumentException('Invalid evidence relation.');
+        if ($eventId !== null) {
+            $check = $pdo->prepare('SELECT 1 FROM inspection_events ie JOIN inspection_requirements ir ON ir.id=ie.inspection_requirement_id
+                WHERE ie.id=? AND ir.asset_id=UUID_TO_BIN(?)');
+            $check->execute([$eventId,$assetId]);
+            if (!$check->fetchColumn()) throw new InvalidArgumentException('Inspection event does not belong to this asset.');
+        }
+        if ($findingId !== null) {
+            $check = $pdo->prepare('SELECT 1 FROM findings WHERE id=? AND asset_id=UUID_TO_BIN(?)');
+            $check->execute([$findingId,$assetId]);
+            if (!$check->fetchColumn()) throw new InvalidArgumentException('Corrective action does not belong to this asset.');
+        }
         try {
-            assets_transaction($pdo, static function () use ($pdo,$id,$m,$eventId,$findingId,$name,$type,$file,$user): void {
-                $pdo->prepare('INSERT INTO documents(id,asset_id,inspection_event_id,finding_id,original_filename,storage_filename,content_type,byte_size,uploaded_by) VALUES(UUID_TO_BIN(?),UUID_TO_BIN(?),?,?,?,?,?,?,?)')
-                    ->execute([$id,$m[1],$eventId,$findingId,$name,$id,$type,(int)$file['size'],$user['id']]);
-                assets_audit($pdo,$user['id'],'upload','document',$id,['asset_id'=>$m[1],'inspection_event_id'=>$eventId,'finding_id'=>$findingId,'filename'=>$name]);
-            });
+            $id = assets_transaction($pdo, static fn(): string => $upload->save($pdo,$assetId,$user['id'],$eventId,$findingId));
         } catch (Throwable $error) {
-            unlink($target);
+            $upload->discard();
             throw $error;
         }
         assets_json(['id'=>$id],201);

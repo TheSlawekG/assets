@@ -29,22 +29,33 @@ type Employee = { employee_id: number; display_name: string };
 type Fields = Record<string, string>;
 const date = (value: string | null) => value ? dateLabel(value) : 'Not recorded';
 
-function WorkForm({ label, submit, children }: { label: string; submit: (data: Fields) => Promise<unknown>; children?: ReactNode }) {
+function WorkForm({ label, submit, children, showInspectionLink = false }: {
+  label: string;
+  submit: (data: Fields, file?: File) => Promise<unknown>;
+  children?: ReactNode;
+  showInspectionLink?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [savedInspection, setSavedInspection] = useState<number>();
   const [formVersion, setFormVersion] = useState(0);
   const locked = useRef(false);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (locked.current) return;
     const form = event.currentTarget;
-    const fields = Object.fromEntries(new FormData(form)) as Fields;
+    const formData = new FormData(form);
+    const attachment = formData.get('file');
+    formData.delete('file');
+    const fields = Object.fromEntries(formData) as Fields;
     locked.current = true;
     setBusy(true);
     setMessage('');
+    setSavedInspection(undefined);
     try {
-      const result = await submit(fields) as {needs_review?: boolean} | undefined;
+      const result = await submit(fields, attachment instanceof File && attachment.name ? attachment : undefined) as {id?: number; needs_review?: boolean} | undefined;
       setMessage(result?.needs_review ? 'Saved. This inspection needs follow-up.' : 'Saved.');
+      if (showInspectionLink) setSavedInspection(result?.id);
       if (label === 'Record inspection' || label.startsWith('Add ')) setFormVersion(version => version + 1);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Unable to save.');
@@ -55,7 +66,7 @@ function WorkForm({ label, submit, children }: { label: string; submit: (data: F
   }
   return <details><summary>{label}</summary><form onSubmit={save}><Fragment key={formVersion}>{children}</Fragment>
     <div className="actions"><button disabled={busy}>{busy ? 'Saving…' : label}</button></div>
-    {message && <p role="status">{message}</p>}
+    {message && <p role="status">{message}{savedInspection !== undefined && <> <a href={'#inspection-event-'+savedInspection}>View saved inspection</a></>}</p>}
   </form></details>;
 }
 
@@ -93,6 +104,8 @@ function CompletionFields({ row, manager }: { row: Requirement; manager: boolean
   const [completed, setCompleted] = useState('');
   const [outcome, setOutcome] = useState('Pass');
   const [override, setOverride] = useState('');
+  const [filename, setFilename] = useState('');
+  const attachment = useRef<HTMLInputElement>(null);
   const historical = !!row.last_completed_on && completed < row.last_completed_on;
   let proposed = row.next_due_on;
   if (completed && outcome !== 'Fail' && row.interval_months && !historical) {
@@ -109,6 +122,18 @@ function CompletionFields({ row, manager }: { row: Requirement; manager: boolean
     <label>Outcome<select name="outcome" value={outcome} onChange={e => setOutcome(e.target.value)}><option>Pass</option><option>Fail</option><option>Completed</option></select></label>
     <Field name="report_reference" label="Report reference"/>
     <label>Inspection notes<textarea name="notes" maxLength={10000}/></label>
+    <div className="work-buttons inspection-attachment">
+      <input ref={attachment} name="file" type="file" hidden accept="application/pdf,image/jpeg,image/png"
+        onChange={e=>setFilename(e.currentTarget.files?.[0]?.name ?? '')}/>
+      <button type="button" className="secondary" onClick={()=>attachment.current?.click()}>
+        {filename ? 'Replace inspection document' : 'Attach inspection document'}
+      </button>
+      <span className="inspection-filename" aria-live="polite">{filename || 'Optional · PDF, JPEG or PNG'}</span>
+      {filename && <button type="button" className="secondary" onClick={()=>{
+        if (attachment.current) attachment.current.value = '';
+        setFilename('');
+      }}>Remove document</button>}
+    </div>
     {manager && !!row.interval_months && completed && !historical && outcome !== 'Fail' && <>
       <label>Override next due date<input type="date" name="next_due_on" value={override} onChange={e => setOverride(e.target.value)}/></label>
       <Field name="override_reason" label="Override reason" required={!!override}/>
@@ -159,13 +184,23 @@ export function AssetWorkflow({ id, record, role, close }: { id: string; record?
     await refresh();
     return result;
   };
+  const recordInspection = async (requirement: number, fields: Fields, file?: File) => {
+    const path = 'requirements/'+requirement+'/events';
+    if (!file) return save(path,fields);
+    const body = new FormData();
+    Object.entries(fields).forEach(([key,value])=>body.set(key,value));
+    body.set('file',file);
+    const result = await api(path,{method:'POST',body});
+    await refresh();
+    return result;
+  };
   const attachments = (event?: number, finding?: number) => {
     const items = asset.data?.documents.filter(doc => finding
       ? doc.finding_id === finding
       : doc.finding_id === null && doc.inspection_event_id === (event ?? null)) ?? [];
     return <>
       {items.length > 0 && <ul>{items.map(doc => <li key={doc.id}><a href={apiUrl('documents/'+doc.id+'/download')}>{doc.original_filename}</a></li>)}</ul>}
-      {canEdit && <label className="upload">Upload evidence<input type="file" aria-label="Upload PDF, JPEG or PNG evidence" accept="application/pdf,image/jpeg,image/png" onChange={async e => {
+      {canEdit && <label className="upload">{event ? 'Upload inspection document' : 'Upload evidence'}<input type="file" aria-label={event ? 'Upload inspection document' : 'Upload PDF, JPEG or PNG evidence'} accept="application/pdf,image/jpeg,image/png" onChange={async e => {
         const input = e.currentTarget;
         const file = input.files?.[0];
         if (!file) return;
@@ -215,7 +250,7 @@ export function AssetWorkflow({ id, record, role, close }: { id: string; record?
         <h4>{row.inspection_type}</h4><p>Last completed {date(row.last_completed_on)} · Next due {date(row.next_due_on)} · {row.provider_name || 'Provider not recorded'}</p>
         <small>{row.status_override === 'out_of_service' ? 'Out of service' : row.interval_months ? 'Every '+row.interval_months+' months' : 'Interval needs review'}</small>
         {manager && <WorkForm label="Edit requirement" submit={data => save('requirements/'+row.id,data,'PATCH')}><RequirementFields row={row}/></WorkForm>}
-        {canEdit && <WorkForm label="Record inspection" submit={data => save('requirements/'+row.id+'/events',data)}><CompletionFields row={row} manager={manager}/></WorkForm>}
+        {canEdit && <WorkForm label="Record inspection" showInspectionLink submit={(fields,file) => recordInspection(row.id,fields,file)}><CompletionFields row={row} manager={manager}/></WorkForm>}
         {manager && <WorkForm label="Add booking" submit={data => save('requirements/'+row.id+'/bookings',data)}><BookingFields requirement={row}/></WorkForm>}
         {a.bookings.filter(b=>b.inspection_requirement_id === row.id).map(b=><div key={b.id} id={'booking-'+b.id} tabIndex={-1} className="work-record">
           <p>Booked {date(b.booked_for)} · {b.service_type} · {b.booking_status}</p>{b.notes && <small>{b.notes}</small>}
@@ -224,7 +259,7 @@ export function AssetWorkflow({ id, record, role, close }: { id: string; record?
       </section>)}
       <h3>Inspection history</h3>
       {a.events.length === 0 && <p>No inspection events recorded in Assets.</p>}
-      {a.events.map(row => <section className="work-record" key={row.id}>
+      {a.events.map(row => <section className="work-record" id={'inspection-event-'+row.id} tabIndex={-1} key={row.id}>
         <strong>{row.inspection_type} · {date(row.completed_on)} · {row.outcome}</strong>
         {row.report_reference && <small>Report {row.report_reference}</small>}
         {row.notes && <p>{row.notes}</p>}

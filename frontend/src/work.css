@@ -2,6 +2,8 @@
 .work-filters,.work-buttons{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
 .work-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px}
 .work-view-controls{align-items:center}
+.inspection-attachment{align-items:center}
+.inspection-filename{min-width:0;overflow-wrap:anywhere}
 .work-month-controls{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px}
 .work-month-controls h3{min-width:9rem;text-align:center}
 @media(max-width:1050px){
