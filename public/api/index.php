@@ -117,6 +117,7 @@ try {
         assets_json([],204);
     }
     if ($method === 'GET' && $path === 'assets') { assets_require_role('viewer','asset_editor','compliance_manager'); assets_json($repo->list($_GET)); }
+    if ($method === 'GET' && $path === 'assets/groups') { assets_require_role('asset_editor','compliance_manager'); assets_json(['groups'=>$repo->groups()]); }
     if ($method === 'GET' && preg_match('#^assets/([0-9a-f-]{36})$#i', $path, $m)) { assets_require_role('viewer','asset_editor','compliance_manager'); assets_json($repo->get($m[1])); }
     if ($method === 'GET' && $path === 'employees') { assets_require_role('asset_editor','compliance_manager'); assets_json(['employees' => $repo->employees()]); }
     if ($method === 'GET' && preg_match('#^assets/([0-9a-f-]{36})/audit$#i', $path, $m)) { assets_require_role('compliance_manager'); assets_json(['items' => $repo->audit($m[1], $_GET)]); }

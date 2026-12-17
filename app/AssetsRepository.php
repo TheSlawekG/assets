@@ -7,6 +7,14 @@ final class AssetsRepository
 {
     public function __construct(private PDO $pdo) {}
 
+    public function groups(): array
+    {
+        return $this->pdo->query("SELECT CONVERT(MIN(CAST(TRIM(asset_group) AS BINARY)) USING utf8mb4) AS group_name
+            FROM assets WHERE TRIM(asset_group) <> ''
+            GROUP BY CAST(LOWER(TRIM(asset_group)) AS BINARY)
+            ORDER BY group_name COLLATE utf8mb4_unicode_ci, CAST(group_name AS BINARY)")->fetchAll(PDO::FETCH_COLUMN);
+    }
+
     public function list(array $filters, bool $export = false): array
     {
         $page = max(1, (int) ($filters['page'] ?? 1)); $perPage = min(100, max(10, (int) ($filters['per_page'] ?? 25)));
@@ -147,7 +155,13 @@ final class AssetsRepository
     {
         $description = assets_string($input, 'description', 500, true);
         $fields = ['legacy_register_record_id'=>128,'old_plant_number'=>128,'plant_number'=>128,'serial_number'=>255,'asset_group'=>128,'manufacturer'=>255,'location_name'=>255,'sub_location'=>255,'grid_position'=>128,'owner_name'=>255,'policy_number'=>128,'notes'=>10000,'comments'=>10000];
+        if ($id === null && isset($input['asset_group']) && !is_string($input['asset_group'])) {
+            throw new InvalidArgumentException('Select an existing group or No group.');
+        }
         $values = ['description' => $description]; foreach ($fields as $field => $max) $values[$field] = assets_string($input, $field, $max);
+        if ($id === null && $values['asset_group'] !== null && !in_array($values['asset_group'], $this->groups(), true)) {
+            throw new InvalidArgumentException('Select an existing group or No group.');
+        }
         $values['year_manufactured'] = isset($input['year_manufactured']) && $input['year_manufactured'] !== '' ? filter_var($input['year_manufactured'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1800,'max_range'=>2200]]) : null;
         if ($values['year_manufactured'] === false) throw new InvalidArgumentException('year_manufactured is invalid.');
         $values['in_service'] = !empty($input['in_service']) ? 1 : 0;
