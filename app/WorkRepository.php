@@ -13,33 +13,41 @@ final class WorkRepository
 
     public function list(array $filters, string $actor): array
     {
+        $groupParams = [];
+        $groupCondition = AssetsRepository::groupCondition($filters, $groupParams);
         $common = 'BIN_TO_UUID(a.id) asset_id, COALESCE(a.plant_number,a.old_plant_number) plant_number,
             a.description asset, a.location_name area, a.sub_location';
-        $items = $this->pdo->query("SELECT * FROM (
+        $work = $this->pdo->prepare("WITH matching_assets AS (
+            SELECT id,plant_number,old_plant_number,description,location_name,sub_location,responsible_employee_id,responsible_person_name
+            FROM assets a WHERE a.lifecycle_status='active' AND $groupCondition
+            ) SELECT * FROM (
             SELECT 'inspection' kind, r.id, $common, r.source_sheet, r.source_row_number, r.inspection_type title,
                 r.next_due_on due, a.responsible_employee_id owner_id, a.responsible_person_name owner,
                 NULL priority, NULL review_requested_at, r.interval_months, r.provider_name,
                 r.last_completed_on, r.status_override,
                 (SELECT e.outcome FROM inspection_events e WHERE e.inspection_requirement_id=r.id ORDER BY e.completed_on DESC,e.id DESC LIMIT 1) latest_outcome
-            FROM inspection_requirements r JOIN assets a ON a.id=r.asset_id
-            WHERE a.lifecycle_status='active' AND r.status_override='normal'
+            FROM inspection_requirements r JOIN matching_assets a ON a.id=r.asset_id
+            WHERE r.status_override='normal'
             UNION ALL
             SELECT 'action', f.id, $common, f.source_sheet, f.source_row_number, f.finding_text,
                 f.target_completion_on, f.action_owner_employee_id, f.action_owner_name,
                 f.hse_priority, f.review_requested_at, NULL, NULL, NULL, NULL, NULL
-            FROM findings f JOIN assets a ON a.id=f.asset_id
-            WHERE a.lifecycle_status='active' AND f.status='open'
+            FROM findings f JOIN matching_assets a ON a.id=f.asset_id
+            WHERE f.status='open'
             ) work_items ORDER BY due IS NULL, due, kind, id
-        ")->fetchAll();
-        $bookings = $this->pdo->query("
+        ");
+        $work->execute($groupParams);
+        $items = $work->fetchAll();
+        $bookings = $this->pdo->prepare("
             SELECT b.id,b.inspection_requirement_id,b.booked_for,b.service_type,b.booking_status,b.notes
             FROM inspection_bookings b JOIN inspection_requirements r ON r.id=b.inspection_requirement_id
-            JOIN assets a ON a.id=r.asset_id WHERE a.lifecycle_status='active'
+            JOIN assets a ON a.id=r.asset_id WHERE a.lifecycle_status='active' AND $groupCondition
               AND r.status_override='normal' AND LOWER(b.booking_status) NOT IN ('cancelled','canceled','completed')
             ORDER BY b.booked_for,b.id
-        ")->fetchAll();
+        ");
+        $bookings->execute($groupParams);
         $byRequirement = [];
-        foreach ($bookings as $booking) $byRequirement[$booking['inspection_requirement_id']][] = $booking;
+        foreach ($bookings->fetchAll() as $booking) $byRequirement[$booking['inspection_requirement_id']][] = $booking;
         $today = self::today()->format('Y-m-d');
         $cutoff = self::today()->modify('+30 days')->format('Y-m-d');
         foreach ($items as &$item) {
@@ -102,9 +110,10 @@ final class WorkRepository
         return ['items'=>$items,'areas'=>array_values($areas),'owners'=>$owners,'today'=>$today,'cutoff'=>$cutoff];
     }
 
-    public function overview(string $actor, bool $canReviewImports): array
+    public function overview(string $actor, bool $canReviewImports, array $filters = []): array
     {
-        $work = $this->list([], $actor);
+        $groupFilters = array_intersect_key($filters, ['group'=>true,'group_missing'=>true]);
+        $work = $this->list($groupFilters, $actor);
         $today = $work['today'];
         $cutoff = $work['cutoff'];
         $start = new DateTimeImmutable($today);
@@ -144,22 +153,29 @@ final class WorkRepository
         }
         usort($visits, static fn(array $a,array $b): int => [$a['booked_for'],$a['booking_id']] <=> [$b['booked_for'],$b['booking_id']]);
         $imports = $canReviewImports ? (int)$this->pdo->query("SELECT COUNT(*) FROM workbook_import_exceptions WHERE exception_type='finding_asset_match' AND resolved_at IS NULL")->fetchColumn() : null;
-        return ['counts'=>$this->counts(),'today'=>$today,'weeks'=>$weeks,'overdue'=>$overdue,
+        return ['counts'=>$this->counts($groupFilters),'today'=>$today,'weeks'=>$weeks,'overdue'=>$overdue,
             'visits'=>array_slice($visits,0,5),'attention'=>$attention,'imports'=>$imports];
     }
 
-    public function counts(): array
+    public function counts(array $filters = []): array
     {
         $today = self::today();
-        $counts = $this->pdo->query("SELECT COUNT(*) total_assets,COALESCE(SUM(lifecycle_status='active'),0) active_assets FROM assets")->fetch();
-        $inspections = $this->pdo->prepare("SELECT COALESCE(SUM(r.next_due_on<?),0) overdue,
-            COALESCE(SUM(r.next_due_on BETWEEN ? AND ?),0) due_30,COALESCE(SUM(r.next_due_on IS NULL),0) no_date
-            FROM inspection_requirements r JOIN assets a ON a.id=r.asset_id WHERE a.lifecycle_status='active' AND r.status_override='normal'");
-        $inspections->execute([$today->format('Y-m-d'),$today->format('Y-m-d'),$today->modify('+30 days')->format('Y-m-d')]);
-        $actions = $this->pdo->prepare("SELECT COUNT(*) open_findings,COALESCE(SUM(f.target_completion_on<?),0) overdue_actions
-            FROM findings f JOIN assets a ON a.id=f.asset_id WHERE a.lifecycle_status='active' AND f.status='open'");
-        $actions->execute([$today->format('Y-m-d')]);
-        return $counts + $inspections->fetch() + $actions->fetch();
+        $groupParams = [];
+        $groupCondition = AssetsRepository::groupCondition($filters, $groupParams);
+        $counts = $this->pdo->prepare("SELECT COUNT(*) total_assets,COALESCE(SUM(a.lifecycle_status='active'),0) active_assets
+            FROM assets a WHERE $groupCondition");
+        $counts->execute($groupParams);
+        $inspections = $this->pdo->prepare("SELECT COALESCE(SUM(r.next_due_on<:today),0) overdue,
+            COALESCE(SUM(r.next_due_on BETWEEN :start AND :cutoff),0) due_30,COALESCE(SUM(r.next_due_on IS NULL),0) no_date
+            FROM inspection_requirements r JOIN assets a ON a.id=r.asset_id
+            WHERE a.lifecycle_status='active' AND r.status_override='normal' AND $groupCondition");
+        $inspections->execute($groupParams + ['today'=>$today->format('Y-m-d'),'start'=>$today->format('Y-m-d'),
+            'cutoff'=>$today->modify('+30 days')->format('Y-m-d')]);
+        $actions = $this->pdo->prepare("SELECT COUNT(*) open_findings,COALESCE(SUM(f.target_completion_on<:today),0) overdue_actions
+            FROM findings f JOIN assets a ON a.id=f.asset_id
+            WHERE a.lifecycle_status='active' AND f.status='open' AND $groupCondition");
+        $actions->execute($groupParams + ['today'=>$today->format('Y-m-d')]);
+        return $counts->fetch() + $inspections->fetch() + $actions->fetch();
     }
 
     public static function nextDue(string $completed, int $months): string

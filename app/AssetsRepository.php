@@ -15,6 +15,21 @@ final class AssetsRepository
             ORDER BY group_name COLLATE utf8mb4_unicode_ci, CAST(group_name AS BINARY)")->fetchAll(PDO::FETCH_COLUMN);
     }
 
+    public static function groupCondition(array $filters, array &$params): string
+    {
+        if (isset($filters['group']) && !is_string($filters['group'])) {
+            throw new InvalidArgumentException('Invalid asset group filter.');
+        }
+        $group = assets_string($filters, 'group', 128);
+        if (($filters['group_missing'] ?? '') === '1') {
+            return "NULLIF(TRIM(a.asset_group), '') IS NULL";
+        }
+        if ($group === null) return '1=1';
+
+        $params['group'] = $group;
+        return 'CAST(LOWER(TRIM(a.asset_group)) AS BINARY) = CAST(LOWER(:group) AS BINARY)';
+    }
+
     public function list(array $filters, bool $export = false): array
     {
         $page = max(1, (int) ($filters['page'] ?? 1)); $perPage = min(100, max(10, (int) ($filters['per_page'] ?? 25)));
@@ -30,7 +45,7 @@ final class AssetsRepository
                 'manufacturer_query' => $like,
             ];
         }
-        if (($group = trim((string) ($filters['group'] ?? ''))) !== '') { $where[] = 'a.asset_group=:group'; $params['group'] = $group; }
+        $where[] = self::groupCondition($filters, $params);
         $lifecycle = $filters['lifecycle'] ?? 'active';
         if (in_array($lifecycle, ['active', 'decommissioned'], true)) { $where[] = 'a.lifecycle_status=:lifecycle'; $params['lifecycle'] = $lifecycle; }
         $status = trim((string) ($filters['compliance'] ?? ''));
@@ -106,7 +121,7 @@ final class AssetsRepository
         }, $employees)));
     }
 
-    public function shopfloorAssets(string $query, string $mapStatus = 'all'): array
+    public function shopfloorAssets(string $query, string $mapStatus = 'all', array $filters = []): array
     {
         $where = ["a.lifecycle_status='active'"]; $params = [];
         if (!in_array($mapStatus, ['all', 'mapped', 'unmapped'], true)) throw new InvalidArgumentException('Invalid map status filter.');
@@ -127,6 +142,7 @@ final class AssetsRepository
                 'property_query' => $like,
             ];
         }
+        $where[] = self::groupCondition($filters, $params);
         $status = "CASE WHEN EXISTS (SELECT 1 FROM inspection_requirements status_ir WHERE status_ir.asset_id=a.id AND status_ir.status_override='normal' AND status_ir.next_due_on<CURDATE()) OR EXISTS (SELECT 1 FROM findings status_f WHERE status_f.asset_id=a.id AND status_f.status='open' AND status_f.target_completion_on<CURDATE()) THEN 'critical' WHEN EXISTS (SELECT 1 FROM inspection_requirements status_ir WHERE status_ir.asset_id=a.id AND status_ir.status_override='normal' AND status_ir.next_due_on BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 30 DAY)) OR EXISTS (SELECT 1 FROM findings status_f WHERE status_f.asset_id=a.id AND status_f.status='open') THEN 'warning' WHEN NOT EXISTS (SELECT 1 FROM inspection_requirements status_ir WHERE status_ir.asset_id=a.id AND status_ir.status_override='normal' AND status_ir.next_due_on IS NOT NULL) THEN 'unknown' ELSE 'ok' END map_compliance_status";
         $sql = 'SELECT BIN_TO_UUID(a.id) id,a.plant_number,a.old_plant_number,a.serial_number,a.description,a.asset_group,a.location_name,a.sub_location,a.grid_position,MIN(ir.next_due_on) next_due_on,amp.x_percent,amp.y_percent,'.$status.' FROM assets a LEFT JOIN inspection_requirements ir ON ir.asset_id=a.id LEFT JOIN asset_map_positions amp ON amp.asset_id=a.id WHERE '.implode(' AND ', $where).' GROUP BY a.id ORDER BY a.description,a.plant_number LIMIT 1500';
         $statement = $this->pdo->prepare($sql); $statement->execute($params); return $statement->fetchAll();

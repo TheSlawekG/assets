@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type MouseEvent, type PointerEvent, type Whe
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from './api';
+import { assetGroupParams, type AssetGroupProps } from './AssetGroupFilter';
 import './shopfloor.css';
 import './shopfloor-status.css';
 
@@ -25,7 +26,7 @@ const complianceStatusLabel = (status: MapAsset['map_compliance_status']) => ({
   critical: 'Action required', warning: 'Attention needed', unknown: 'No inspection date', ok: 'No action needed',
 }[status]);
 
-export function Shopfloor({ canEdit }: { canEdit: boolean }) {
+export function Shopfloor({ canEdit, group, groupFilter }: AssetGroupProps & { canEdit: boolean }) {
   const [query, setQuery] = useState('');
   const [mapStatus, setMapStatus] = useState<'all' | 'mapped' | 'unmapped'>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -59,9 +60,10 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
     setZoom(next);
     setMapPan(panRef.current, next / zoom);
   };
+  const listFilters = new URLSearchParams({q:query,map_status:mapStatus,...assetGroupParams(group)}).toString();
   const listAssets = useQuery({
-    queryKey: ['shopfloor-assets', query, mapStatus],
-    queryFn: async () => mapSchema.parse(await api(`shopfloor/assets?q=${encodeURIComponent(query)}&map_status=${mapStatus}`)),
+    queryKey: ['shopfloor-assets', listFilters],
+    queryFn: async () => mapSchema.parse(await api('shopfloor/assets?' + listFilters)),
   });
   const mapAssets = useQuery({
     queryKey: ['shopfloor-map-assets'],
@@ -149,6 +151,7 @@ export function Shopfloor({ canEdit }: { canEdit: boolean }) {
 
   return <section className="shopfloor" aria-label="Shopfloor asset map">
     <aside className="shopfloor-sidebar" style={{ paddingTop: '10px' }}>
+      {groupFilter}
       <div className="shopfloor-filter">
         <select aria-label="Map status" value={mapStatus} onChange={(event) => setMapStatus(event.target.value as 'all' | 'mapped' | 'unmapped')}
           style={{ display: 'block', width: '100%', minHeight: '42px', marginBottom: '12px' }}>

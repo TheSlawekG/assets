@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
+import { assetGroupParams, withAssetGroup, type AssetGroupProps } from './AssetGroupFilter';
 import './work.css';
 
 export const apiUrl = (path: string, query = '') => '/api/index.php?path=' + encodeURIComponent(path) + (query ? '&' + query : '');
@@ -25,7 +26,7 @@ const monthShift = (month: string, difference: number) => {
   return iso(date).slice(0, 7);
 };
 
-export function UpcomingWork({ openAsset, canManage }: { openAsset: (id: string, record: string) => void; canManage: boolean }) {
+export function UpcomingWork({ openAsset, canManage, group, groupFilter }: AssetGroupProps & { openAsset: (id: string, record: string) => void; canManage: boolean }) {
   const initial = new URLSearchParams(location.search);
   const [scope, setScope] = useState(initial.get('scope') ?? 'agenda');
   const [kind, setKind] = useState(initial.get('kind') ?? '');
@@ -37,7 +38,7 @@ export function UpcomingWork({ openAsset, canManage }: { openAsset: (id: string,
   const [to, setTo] = useState(initial.get('to') ?? '');
   const [dateBy, setDateBy] = useState(initial.get('date_by') === 'booking' ? 'booking' : 'due');
   const scopedAgenda = scope === 'agenda' && dateBy === 'due' && !from && !to;
-  const query = new URLSearchParams({ scope: scope === 'agenda' ? '' : scope, kind, owner, area, from, to, date_by:dateBy });
+  const query = new URLSearchParams({ scope: scope === 'agenda' ? '' : scope, kind, owner, area, from, to, date_by:dateBy, ...assetGroupParams(group) });
   const work = useQuery({ queryKey: ['work', query.toString()], queryFn: () => api<Work>('work?' + query) });
   const employees = useQuery({
     queryKey: ['employees'], enabled: canManage,
@@ -83,8 +84,9 @@ export function UpcomingWork({ openAsset, canManage }: { openAsset: (id: string,
     }
   }
   return <section className="register-card work-panel">
-    <div className="detail-head"><h2>Upcoming Work</h2><a href="/?view=assets">Asset List</a></div>
+    <div className="detail-head"><h2>Upcoming Work</h2><a href={withAssetGroup('/?view=assets',group)}>Asset List</a></div>
     <div className="work-filters">
+      {groupFilter}
       <label>Show<select value={scope} onChange={e => setScope(e.target.value)}>
         <option value="agenda">Next 30 days and overdue</option><option value="">All open work</option>
         <option value="due_30">Due within 30 days</option><option value="overdue">Overdue</option>
@@ -93,8 +95,8 @@ export function UpcomingWork({ openAsset, canManage }: { openAsset: (id: string,
         <option value="review">Needs review</option><option value="awaiting_review">Actions awaiting review</option>
       </select></label>
       <label>Work type<select aria-label="Work type" value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option><option value="inspection">Inspections</option><option value="action">Corrective actions</option></select></label>
-      <label>Area<select value={area} onChange={e => setArea(e.target.value)}><option value="">All areas</option>{data?.areas.map(value => <option key={value}>{value}</option>)}</select></label>
-      <label>Owner<select value={owner} onChange={e => setOwner(e.target.value)}><option value="">All owners</option><option value="mine">My work</option>{Object.entries(data?.owners ?? {}).map(([id,name]) => <option key={id} value={id}>{names.get(Number(id)) ?? name}</option>)}</select></label>
+      <label>Area<select value={area} onChange={e => setArea(e.target.value)}><option value="">All areas</option>{area && !data?.areas.includes(area) && <option>{area}</option>}{data?.areas.map(value => <option key={value}>{value}</option>)}</select></label>
+      <label>Owner<select value={owner} onChange={e => setOwner(e.target.value)}><option value="">All owners</option><option value="mine">My work</option>{owner && owner !== 'mine' && !data?.owners[owner] && <option value={owner}>{names.get(Number(owner)) ?? 'Employee '+owner}</option>}{Object.entries(data?.owners ?? {}).map(([id,name]) => <option key={id} value={id}>{names.get(Number(id)) ?? name}</option>)}</select></label>
       <label>Date type<select value={dateBy} onChange={e => {setDateBy(e.target.value === 'booking' ? 'booking' : 'due');if (scope === 'agenda') setScope('');}}>
         <option value="due">Deadlines</option><option value="booking">Booked visits</option>
       </select></label>

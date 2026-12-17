@@ -6,3 +6,18 @@
 .add-asset-form select{min-height:48px;border:1px solid #a5c0ce;border-radius:6px;padding:10px 12px;background:#fff;color:inherit;width:100%}
 .add-asset-form .service-checkbox{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
 .service-checkbox input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:#00a5d2}
+
+.asset-group-filter{min-width:0;max-width:100%}
+.asset-group-filter label{display:grid;gap:6px;font-weight:700}
+.asset-group-filter select{width:100%;min-width:0;min-height:48px;border:1px solid #a5c0ce;border-radius:6px;background:#fff;color:#102f44;padding:8px 12px;font-weight:400}
+.asset-group-filter button{margin-top:6px}
+.controls:has(.asset-group-filter){display:flex;flex-wrap:wrap;align-items:end;max-width:1100px}
+.controls:has(.asset-group-filter)>input{flex:1 1 180px;width:auto}
+.controls .asset-group-filter,.work-filters .asset-group-filter,.overview-toolbar .asset-group-filter{width:min(220px,100%)}
+.overview-toolbar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.overview-toolbar .overview-title{margin:0}
+.shopfloor-sidebar>.asset-group-filter{margin-bottom:12px}
+@media(max-width:700px){
+  .controls:has(.asset-group-filter){display:grid}
+  .controls:has(.asset-group-filter)>input,.controls .asset-group-filter{width:100%}
+}
